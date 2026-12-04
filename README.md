@@ -1,0 +1,101 @@
+# ETH 结构台
+
+面向手动 ETH 交易的本地结构分析面板。聚合行情与多周期指标，展示支撑阻力、条件方案、止损、目标、仓位和到价提醒。保持“辅助判断与纪律”的定位。
+
+当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04。
+
+## 快速启动
+
+Node.js >=18，运行时零第三方依赖，无需安装或构建：
+
+```powershell
+node server.js
+# 浏览器打开 http://127.0.0.1:8770
+```
+
+自定义端口：
+
+```powershell
+$env:PORT = '9000'
+node server.js
+```
+
+默认监听 `127.0.0.1`。需要局域网访问时设置 `$env:HOST = '0.0.0.0'`；当前没有鉴权，不要直接开放公网。
+
+### 网络代理
+
+服务端直接调用全局 `fetch`，代码没有自行配置代理。仅设置 `HTTPS_PROXY` 是否生效取决于 Node 版本和启动参数，不能把它当作 Node 18+ 的统一行为。
+
+本次本机 Node `v22.21.1` 的 `node --help` 提供 `--use-env-proxy`。若所用运行时也提供该选项，可以这样启动（端口改为自己的代理）：
+
+```powershell
+$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
+$env:HTTP_PROXY = $env:HTTPS_PROXY
+$env:NO_PROXY = '127.0.0.1,localhost,::1'
+node --use-env-proxy server.js
+```
+
+不支持该选项时，先选择支持的 Node 运行时或另行配置代理；网络失败时保留错误提示。
+
+## 现有功能
+
+- 行情、多周期指标、结构位聚类、条件方案与决策状态。
+- 持仓监控、R 与仓位计算、到价提醒、提醒记录、涨跌配色偏好。
+- 首屏紧凑 K 线、手机布局、键盘操作、部分数据失败降级。
+- 原生前端默认 5 秒轮询，可选 1/3/5 秒；提醒依赖页面持续打开。
+- 持仓与提醒保存在当前浏览器的 `localStorage`，没有服务器账本或跨设备同步。
+
+## 目录与文档
+
+| 路径 | 内容 |
+| --- | --- |
+| `server.js` | HTTP、行情聚合、缓存、指标装配、点位与方案推导 |
+| `lib/ta.js` | 纯指标函数 |
+| `public/` | 页面、样式、渲染、持仓与提醒 |
+| `tools/backtest.js` | 历史 K 线回测工具 |
+| `data/*.json` | 已有回测结果快照 |
+| [HANDOFF.md](HANDOFF.md) | 原始交接文档，保留历史判断与用户偏好 |
+| [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) | 对照代码和 JSON 的核验补充；与旧文档冲突时先看这里 |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | 后续优化项及验收条件 |
+| [docs/VERIFICATION.md](docs/VERIFICATION.md) | 本次检查结果与未验证范围 |
+| [docs/archive/](docs/archive/) | 原始 ZIP、旧 README、文件 SHA-256 清单 |
+
+`HANDOFF.md` 中的行情、交易记录和策略评价均为历史材料，不表示实时行情或本次重新验证的结论。
+
+## HTTP 接口
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /api/health` | 健康状态与缓存条目数 |
+| `GET /api/snapshot` | 行情、指标、点位、方案、决策、回测摘要 |
+| `GET /api/chart?tf=15m` | 最近 160 根 K 线；支持 `15m`、`1H`、`4H` |
+
+快照核心行情不可用时返回 502；部分上游失败通过 `errors[]` 显示；未捕获异常返回 500。
+
+## 检查与回测
+
+```powershell
+npm run check
+npm test
+```
+
+以上检查无需联网；GitHub Actions 按相同命令运行。实时接口需要联网，基础检查通过不代表外部数据源一定可用。
+
+回测需要访问 OKX，并会写入结果文件；建议指定新文件，避免覆盖已有基线：
+
+```powershell
+$env:BAR = '1H'
+$env:PAGES = '60'
+$env:STOP_PCT = '0.016'
+$env:MAXHOLD = '96'
+$env:OUT = 'validation-new.json'
+npm run backtest
+```
+
+`OUT` 是 `data/` 下的相对路径。现有回测仅近似验证做空规则骨架，并非完整页面策略的等价回放。历史快照 `data/validation.json` 的 174 个信号，1R 扣费净期望为 −0.022R、2R 为 +0.041R；保留页面对策略证据不足的说明。
+
+## 持续维护
+
+从本仓库建功能分支；改动前先阅读 `docs/CURRENT_STATE.md` 与 `docs/ROADMAP.md`，提交前运行检查，写清触发条件、行为变化和验证边界。原始资料归档与新增结果分开保存，避免把历史数字当作最新实测。
+
+GitHub 仓库：https://github.com/wq-tgyf/eth-structure-desk （按用户最终选择公开）。本地维护目录为 `E:\ETH`。上传与历史恢复说明见 [docs/GITHUB.md](docs/GITHUB.md)。
