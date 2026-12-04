@@ -81,8 +81,11 @@ function renderPrice(v) {
 
 /* ────────────────────────── 轮询 ────────────────────────── */
 let lastOkAt = null;
+let polling = false;
 
 async function poll() {
+  if (polling) return;
+  polling = true;
   try {
     const res = await fetch('/api/snapshot', { cache: 'no-store' });
     const d = await res.json();
@@ -92,18 +95,22 @@ async function poll() {
       setStale(true);
       return;
     }
+    if (data && d.source && data.source && d.source.quoteAt < data.source.quoteAt) return;
     data = d;
-    lastOkAt = Number.isFinite(d.ts) ? d.ts : Date.now();
+    lastOkAt = d.source && Number.isFinite(d.source.quoteAt) ? d.source.quoteAt : null;
     hideSkeleton();
     render(d);
-    live(true, d.ts);
-    setStale(false);
+    const coreReady = !!(d.review && d.review.quality.ready);
+    live(coreReady, lastOkAt, coreReady ? '' : '数据待核验');
+    setStale(!coreReady);
     banner(d.errors, false);
   } catch (err) {
     // 不要把 "Failed to fetch" 丢给用户；细节留在控制台
     console.warn('[eth-dashboard] snapshot failed:', err && err.message);
     live(false, null, '连接中断');
     setStale(true);
+  } finally {
+    polling = false;
   }
 }
 
@@ -120,7 +127,7 @@ function setStale(on) {
   const meta = $('#staleMeta');
   if (meta) {
     meta.innerHTML = lastOkAt
-      ? `最后更新 <b>${new Date(lastOkAt).toLocaleTimeString('zh-CN', { hour12: false })}</b> · 暂停下单，等待重连`
+      ? `最后更新 <b>${new Date(lastOkAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</b> · 暂停下单，等待重连`
       : '还没有成功拉取过数据 · 暂停下单，等待重连';
   }
   document.body.classList.toggle('is-stale', on);
@@ -130,7 +137,7 @@ function live(on, ts, msg) {
   const dot = $('#dot');
   dot.className = 'dot ' + (on ? 'on' : 'off');
   $('#stamp').textContent = on
-    ? new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
+    ? new Date(ts).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
     : msg || '连接中断';
 }
 
@@ -270,8 +277,10 @@ function render(d) {
   renderPlans(d);
   renderValidation(d);
   renderAlerts(d);
-  checkAlerts(d);
-  checkPriceAlerts(d);
+  if (d.review && d.review.quality.ready && Date.now() - d.source.quoteAt <= 30000) {
+    checkAlerts(d);
+    checkPriceAlerts(d);
+  }
   renderReasons(d);
   drawSpark();
   if ($('#detail').open) {
@@ -306,17 +315,18 @@ function renderVerdict(d) {
   }
 
   const s = d.stats;
-  const dirText = s.d1.adx && s.d1.adx.ndi > s.d1.adx.pdi ? '偏空' : '偏多';
-  const dirClass = s.d1.adx && s.d1.adx.ndi > s.d1.adx.pdi ? 'light--bear' : 'light--bull';
+  const bias = d.review && d.review.regime.bias;
+  const dirText = bias === 'down' ? '日内偏空' : bias === 'up' ? '日内偏多' : '日内分歧';
+  const dirClass = bias === 'down' ? 'light--bear' : bias === 'up' ? 'light--bull' : '';
 
   const gap = v.gap;
   const atLevel = gap != null && Math.abs(gap) < 0.35;
   const posText = atLevel ? '已在关键位' : gap == null ? '—' : `还差 ${nf(Math.abs(gap), 1)}%`;
   const posClass = atLevel ? 'light--on' : '';
 
-  const weak1h = (s.h1.macd && s.h1.macd.hist < 0) || (s.h1.ma20 && d.price.last < s.h1.ma20);
-  const timingText = weak1h ? '已转弱' : '未确认';
-  const timingClass = weak1h ? 'light--on' : '';
+  const confirmed = d.plans.some(p => p.confirmation && p.confirmation.met);
+  const timingText = confirmed ? '研究条件满足' : '收盘待确认';
+  const timingClass = confirmed ? 'light--on' : '';
 
   const lightsHtml = [
     `<li class="light ${dirClass}"><i></i>方向 <b>${dirText}</b></li>`,
@@ -337,9 +347,7 @@ let cardEls = [];
 let cardIds = '';
 
 function renderPlans(d) {
-  const eq = Math.max(0, Number($('#eq').value) || 0);
-  const riskPct = Math.max(0, Number($('#risk').value) || 0);
-  const riskUsd = (eq * riskPct) / 100;
+  const costInput = PlanReview.costInput();
 
   const adoptable = [];
   const views = d.plans.map((p, i) => {
@@ -347,41 +355,39 @@ function renderPlans(d) {
     const sideCls = p.side === 'short' ? 'short' : 'long';
     const sideText = p.side === 'short' ? '做空' : '做多';
     const entryMid = (p.entryLow + p.entryHigh) / 2;
-    const stopDist = Math.abs(p.stop - entryMid);
     const stopPct = ((p.stop - entryMid) / entryMid) * 100;
     const entryText = p.entryLow === p.entryHigh ? nf(p.entryLow) : `${nf(p.entryLow)} – ${nf(p.entryHigh)}`;
     const tg = p.targets || [];
-    const riskUnit = Math.abs(p.stop - entryMid) || 1;
+    const math = TradeRisk.size(p, costInput);
     const tgText = tg.length
       ? tg
           .map((t) => {
-            const r = p.side === 'short' ? (entryMid - t) / riskUnit : (t - entryMid) / riskUnit;
-            return `${nf(t)}<span class="muted"> ${nf(r, 1)}R</span>`;
+            const targetMath = TradeRisk.size({ ...p, targets: [t] }, costInput);
+            return `${nf(t)}<span class="muted"> 净 ${nf(targetMath.netRR, 1)}R</span>`;
           })
           .join('<span class="muted"> · </span>')
       : '—';
 
-    const qty = riskUsd > 0 && stopDist > 0 ? riskUsd / stopDist : null;
-    let sizeInner = '<span class="muted">填入权益和风险后显示仓位</span>';
+    const qty = math.valid ? math.qty : 0;
+    let sizeInner = `<span class="muted">${esc(math.errors.join('；'))}</span>`;
     if (qty) {
-      const notional = qty * entryMid;
-      const eqPct = eq > 0 ? (notional / eq) * 100 : 0;
-      const fee = notional * 0.001; // taker 0.05% × 往返两侧
-      sizeInner = `<span>下 <b>${nf(qty, qty < 1 ? 3 : 2)}</b> ETH · 名义 ${nf(notional, 0)}（权益 ${nf(eqPct, 0)}%）</span>
-        <span>计划亏损 ≈<b>${nf(riskUsd, 0)}</b> USDT <em>手续费 ≈${nf(fee, 0)}</em></span>`;
+      sizeInner = `<span>参考 <b>${qty}</b> ETH · 名义 ${nf(math.notional, 0)} USDT${math.cashLimited ? '（已按不加杠杆限制）' : ''}</span>
+        <span>预计止损损失 ≈<b>${nf(math.worstLoss)}</b> USDT <em>含预计成本 ${nf(math.estimatedStopCosts)}</em></span>`;
     }
 
     adoptable[i] = {
+      ...p,
       id,
       side: p.side,
       entry: Math.round(entryMid * 100) / 100,
       stop: Math.round(p.stop * 100) / 100,
-      qty: qty ? (qty >= 1 ? Math.round(qty * 100) / 100 : Math.round(qty * 1000) / 1000) : null,
+      qty,
       range: p.entryLow !== p.entryHigh,
     };
 
     return {
       i,
+      primary: !!p.preferred,
       id,
       sideCls,
       sideText,
@@ -390,19 +396,18 @@ function renderPlans(d) {
       entryText,
       stopHtml: `${nf(p.stop)} <span class="muted">${signed(stopPct, 1)}%</span>`,
       tgText,
-      rrText: `1 : ${nf(p.rr, 2)}`,
+      rrText: `${nf(math.netRR, 2)} : 1${math.valid && !math.meetsRR ? ' · 未达 2:1' : ''}`,
       sizeInner,
-      noteHtml: `触发：<span>${esc(p.trigger)}</span><br />作废：<span>${esc(p.invalidate)}</span>${
-        p.tested ? `<br />最近测试：<span>${nf(p.recentHigh)}（已被压回）</span>` : ''
-      }`,
-      takeLabel: `采用方案 ${id}`,
-      canTake: !!qty,
+      noteHtml: `确认：<span>${p.confirmation && p.confirmation.met ? '研究条件满足，未获实盘准入' : '尚待已收盘条件确认'}</span><br />触发：<span>${esc(p.trigger)}</span><br />作废：<span>${esc(p.invalidate)}</span>${p.targetBasis === 'projection' ? '<br />目标为 R 倍数投影，尚无结构位依据' : ''}`,
+      takeLabel: `检查预案 ${id}`,
+      canTake: true,
     };
   });
 
   currentPlans = adoptable;
   paintCards(views);
   renderDrift();
+  PlanReview.render(d, currentPlans);
 }
 
 const setTextIf = (el, text) => {
@@ -413,7 +418,7 @@ const setHtmlIf = (el, html) => {
 };
 
 function cardHtml(v) {
-  return `<article class="card ${v.i === 0 ? 'card--primary' : ''}" data-plan="${esc(v.id)}">
+  return `<article class="card ${v.primary ? 'card--primary' : ''}" data-plan="${esc(v.id)}">
         <div class="card__top">
           <div>
             <span class="card__tag" data-f="tag">${esc(v.tag)}</span>
@@ -426,7 +431,7 @@ function cardHtml(v) {
           <div class="row"><dt>进场</dt><dd data-f="entry">${v.entryText}</dd></div>
           <div class="row row--big"><dt>止损</dt><dd data-f="stop">${v.stopHtml}</dd></div>
           <div class="row"><dt>目标</dt><dd data-f="targets">${v.tgText}</dd></div>
-          <div class="row"><dt>盈亏比</dt><dd data-f="rr">${v.rrText}</dd></div>
+          <div class="row"><dt>净盈亏比</dt><dd data-f="rr">${v.rrText}</dd></div>
         </dl>
         <div class="card__size" data-f="size">${v.sizeInner}</div>
         <p class="card__note" data-f="note">${v.noteHtml}</p>
@@ -435,7 +440,7 @@ function cardHtml(v) {
 }
 
 function updateCard(el, v) {
-  el.classList.toggle('card--primary', v.i === 0);
+  el.classList.toggle('card--primary', v.primary);
   setTextIf(el.querySelector('[data-f="tag"]'), v.tag);
   setTextIf(el.querySelector('[data-f="id"]'), `方案 ${v.id}`);
   setTextIf(el.querySelector('[data-f="name"]'), v.name);
@@ -471,8 +476,6 @@ function paintCards(views) {
 }
 
 /* ── 采用方案：把判断直接落成持仓表单里的四个值 ─────────────── */
-let lastAdopt = null;
-let adoptTimer = null;
 
 const ADOPT_KEY = 'ethAdoptedPlan';
 let adopted = (() => {
@@ -532,7 +535,7 @@ function renderDrift() {
   box.innerHTML = `<span><b>方案 ${esc(adopted.id)} 已变化</b>　${bits.join(
     ' · '
   )}　<em>采用于 ${clock(adopted.at)}</em></span>
-    <button type="button" class="btn btn--quiet" data-drift="apply">用最新值</button>
+    <button type="button" class="btn btn--quiet" data-drift="apply">检查最新预案</button>
     <button type="button" class="btn btn--quiet" data-drift="ignore">忽略</button>`;
 }
 
@@ -552,74 +555,17 @@ $('#drift').addEventListener('click', (e) => {
   }
 });
 
-/* 轮询每 5 秒重写卡片，平滑滚动可能被布局变化打断：800ms 后校正一次 */
-function scrollToPosition(box) {
-  const margin = parseFloat(getComputedStyle(box).scrollMarginTop) || 0;
-  const target = () => box.getBoundingClientRect().top + window.scrollY - margin;
-  window.scrollTo({ top: target(), behavior: reduceMotion ? 'auto' : 'smooth' });
-  setTimeout(() => {
-    const gap = box.getBoundingClientRect().top - margin;
-    if (Math.abs(gap) > 80) window.scrollTo({ top: target(), behavior: 'auto' });
-  }, 800);
-}
-
 function adoptPlan(i) {
   const plan = currentPlans[i];
-  if (!plan || !plan.qty) return;
-  lastAdopt = { prev: { ...pos } };
-  $('#pSide').value = plan.side;
-  $('#pEntry').value = plan.entry;
-  $('#pStop').value = plan.stop;
-  $('#pQty').value = plan.qty;
-  readPosInputs();
-  // 快照：之后方案漂移时，才能说清“手上这份和现在的差在哪”
-  saveAdopted({
-    id: plan.id,
-    side: plan.side,
-    entry: plan.entry,
-    stop: plan.stop,
-    qty: plan.qty,
-    at: Date.now(),
-  });
-  $('#drift').hidden = true;
-  if (data) {
-    renderPosition(data);
-    renderAlerts(data);
-  }
-  const rangeNote = plan.range ? '（区间中值）' : '';
-  $('#adoptText').textContent = `已填入方案 ${plan.id}：${
-    plan.side === 'short' ? '做空' : '做多'
-  } ${nf(plan.entry)}${rangeNote} · 止损 ${nf(plan.stop)} · ${nf(plan.qty, plan.qty >= 1 ? 2 : 3)} ETH`;
-  $('#adoptNote').hidden = false;
-  const box = $('#position');
-  if (box) scrollToPosition(box);
-  clearTimeout(adoptTimer);
-  adoptTimer = setTimeout(() => {
-    $('#adoptNote').hidden = true;
-    lastAdopt = null;
-  }, 12000);
+  if (!plan) return;
+  PlanReview.open(plan);
+  $('#preflight').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
 }
 
 $('#cards').addEventListener('click', (e) => {
   const btn = e.target.closest('.card__take');
   if (!btn) return;
   adoptPlan(Number(btn.dataset.i));
-});
-
-$('#adoptUndo').addEventListener('click', () => {
-  if (!lastAdopt) return;
-  pos = { ...lastAdopt.prev };
-  syncPosInputs();
-  localStorage.setItem(POS_KEY, JSON.stringify(pos));
-  if (data) {
-    renderPosition(data);
-    renderAlerts(data);
-  }
-  $('#adoptNote').hidden = true;
-  lastAdopt = null;
-  saveAdopted(null);
-  $('#drift').hidden = true;
-  clearTimeout(adoptTimer);
 });
 
 /* ────────────────────────── 持仓监控与告警 ────────────────────────── */
@@ -1143,7 +1089,6 @@ function renderValidation(d) {
   const r1 = v.rule['1'];
   const r2 = v.rule['2'];
   const b1 = v.baseline['1'];
-  const sig = Math.abs(r1.expectancy) / (r1.se || 1); // 期望值相当于几个标准误
   const cells = [
     ['信号次数', `${r1.n}`, ''],
     ['1R 胜率', `${nf(r1.winRate, 1)}%`, ''],
@@ -1152,16 +1097,16 @@ function renderValidation(d) {
     ['对照：无条件做空', `${nf(b1.winRate, 1)}% / ${nf(b1.net, 2)}R`, ''],
   ];
   el.innerHTML = `
-    <h3 class="valid__title">这套规则的实测表现
+    <h3 class="valid__title">这套规则的实测表现（旧版骨架）
       <em>1H · ${esc(v.sample.from)} 至 ${esc(v.sample.to)} · ${v.sample.bars} 根 · 区间 ${v.sample.changePct}%</em>
     </h3>
     <div class="valid__grid">
       ${cells.map(([k, val, c]) => `<div><span>${esc(k)}</span><b class="${c}">${val}</b></div>`).join('')}
     </div>
     <p class="valid__note">
-      期望值标准误 ${nf(r1.se, 2)}R，比随机做空好 ${nf(v.diff['1'], 2)}R，但只有 <b>${nf(sig, 1)} 个标准误</b> ——
-      <b>统计上不足以证明有优势</b>。样本还是单边下跌市（对做空有利），换到震荡市大概率更差。
-      把它当成「按纪律执行的位置」，不是「能赚钱的策略」。
+      1R 期望值标准误 ${nf(r1.se, 2)}R，规则与无条件做空基准的净期望差 ${nf(v.diff['1'], 2)}R；
+      <b>这些摘要不足以证明统计优势</b>。样本主要为下跌区间，尚无样本外与交易重叠校正证据。
+      这只是旧版做空骨架的近似验证，不覆盖本次新增的确认与风控规则。
     </p>`;
 }
 function renderReasons(d) {
@@ -1733,8 +1678,15 @@ function hideSkeleton() {
   if (main) main.setAttribute('aria-busy', 'false');
 }
 
+PlanReview.init({ getData: () => data, recalculate: () => data && renderPlans(data) });
 showSkeleton();
 renderPosValidation();
 applyUpdown();
 poll();
 startPolling(pollMs);
+setInterval(() => {
+  if (lastOkAt && Date.now() - lastOkAt > 30000) {
+    setStale(true);
+    live(false, null, '报价过期');
+  }
+}, 1000);

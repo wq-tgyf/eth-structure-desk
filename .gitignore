@@ -9,3 +9,5 @@ _review/
 *.pem
 *.key
 data/local/
+.firecrawl/
+work/

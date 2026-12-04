@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const ta = require('./lib/ta');
+const reviewEngine = require('./lib/market-review');
 
 const PORT = Number(process.env.PORT || 8770);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -109,12 +110,7 @@ const api = {
 /* ------------------------------------------------------------------ *
  * 数据整形
  * ------------------------------------------------------------------ */
-function toBars(rows) {
-  // OKX 返回 [ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]，且为倒序
-  return rows
-    .map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))
-    .reverse();
-}
+const toBars = reviewEngine.toBars;
 
 async function settle(errors, name, fn, fallback = null) {
   try {
@@ -267,13 +263,13 @@ function buildPlans(lvSet, px, b1 = []) {
   const keyDn = dn[0];
   const plans = [];
 
-  /** 目标必须离入场至少 1.2 倍风险，避免把「下一个相邻价位」当成目标导致盈亏比失真 */
-  const pickTargets = (cands, from, dir, minStep, max = 3) => {
+  /** 第一目标保留最近结构障碍，空间不足由净 RR 门槛拦截，不跳过近端障碍来美化赔率。 */
+  const pickTargets = (cands, from, dir, max = 3) => {
     const out = [];
     let last = null;
     for (const c of cands) {
       const d = dir < 0 ? from - c.price : c.price - from;
-      if (d < minStep) continue;
+      if (d <= 0) continue;
       // 相邻目标至少间隔 1%，避免 1,654 / 1,649 这种看起来重复的堆叠
       if (last != null && Math.abs(c.price - last) / last < 0.01) continue;
       out.push(round(c.price, 2));
@@ -289,7 +285,8 @@ function buildPlans(lvSet, px, b1 = []) {
     const mid = (lo + hi) / 2;
     const stop = round(keyUp.price * 1.016, 2);
     const risk = stop - mid;
-    let tg = pickTargets(dn, mid, -1, risk * 1.2);
+    let tg = pickTargets(dn, mid, -1);
+    const targetBasis = tg.length ? 'structure' : 'projection';
     if (!tg.length) tg = [round(mid - risk * 1.5, 2)];
     // 最近 6 根 1H 有没有测过这道阻力
     const win = b1.slice(-6);
@@ -304,9 +301,10 @@ function buildPlans(lvSet, px, b1 = []) {
       entryHigh: hi,
       stop,
       targets: tg,
+      targetBasis,
       rr: round((mid - tg[0]) / risk, 2),
       trigger: `价格回到 ${lo}–${hi} 区间，且 1 小时出现转弱（阴包阳或 MACD 柱翻负）`,
-      invalidate: `4 小时收盘站上 ${stop}`,
+      invalidate: `硬止损 ${stop}，触价退出；入场前若连续两根 1H 收盘高于 ${hi}，重新评估`,
       invalidatePrice: stop,
       tested,
       recentHigh,
@@ -317,20 +315,22 @@ function buildPlans(lvSet, px, b1 = []) {
     const entry = round(keyDn.price * 0.993, 2);
     const stop = round(keyDn.price * 1.012, 2);
     const risk = stop - entry;
-    let tg = pickTargets(dn.filter((l) => l.price < keyDn.price), entry, -1, risk * 1.2);
+    let tg = pickTargets(dn.filter((l) => l.price < keyDn.price), entry, -1);
+    const targetBasis = tg.length ? 'structure' : 'projection';
     if (!tg.length) tg = [round(entry - risk * 1.5, 2)];
     plans.push({
       id: 'B',
       side: 'short',
       tag: '次选',
-      name: '破位追空',
+      name: '破位后确认',
       entryLow: entry,
       entryHigh: entry,
       stop,
       targets: tg,
+      targetBasis,
       rr: round((entry - tg[0]) / risk, 2),
       trigger: `4 小时收盘跌破 ${entry}（下方关键支撑失守）`,
-      invalidate: `价格重新收回 ${stop}`,
+      invalidate: `硬止损 ${stop}，触价退出；不因等待收盘而扩大损失`,
       invalidatePrice: stop,
     });
   }
@@ -339,20 +339,22 @@ function buildPlans(lvSet, px, b1 = []) {
     const entry = round(keyUp.price * 1.006, 2);
     const stop = round(keyUp.price * 0.988, 2);
     const risk = entry - stop;
-    let tg = pickTargets(up.filter((l) => l.price > keyUp.price), entry, 1, risk * 1.2);
+    let tg = pickTargets(up.filter((l) => l.price > keyUp.price), entry, 1);
+    const targetBasis = tg.length ? 'structure' : 'projection';
     if (!tg.length) tg = [round(entry + risk * 1.5, 2)];
     plans.push({
       id: 'C',
       side: 'long',
-      tag: '逆势',
+      tag: '备选',
       name: '突破做多',
       entryLow: entry,
       entryHigh: entry,
       stop,
       targets: tg,
+      targetBasis,
       rr: round((tg[0] - entry) / risk, 2),
       trigger: `4 小时收盘站上 ${entry}，且成交量高于前 4 根均量`,
-      invalidate: `跌回 ${stop}`,
+      invalidate: `硬止损 ${stop}，触价退出；不因等待收盘而扩大损失`,
       invalidatePrice: stop,
     });
   }
@@ -361,157 +363,30 @@ function buildPlans(lvSet, px, b1 = []) {
 }
 
 /* ------------------------------------------------------------------ *
- * 决策：一句话告诉用户现在该不该动手
- * ------------------------------------------------------------------ */
-function buildDecision(px, plans, stats, scenarios) {
-  const A = plans.find((p) => p.id === 'A');
-  const C = plans.find((p) => p.id === 'C');
-  const checksA = (scenarios.find((s) => s.id === 'A') || { checks: [] }).checks.filter((c) => c.ok).length;
-  const weak1h = (stats.h1.macd && stats.h1.macd.hist < 0) || (stats.h1.ma20 && px < stats.h1.ma20);
-  // 区间判定留 0.15% 容差：价格贴着边界时不该在「到位」和「差 0.03%」之间来回跳
-  const inZoneA = A && px >= A.entryLow * 0.9985 && px <= A.entryHigh * 1.0015;
-  const brokeUp = C && px > C.entryLow;
-  const gap = A ? round(((A.entryLow - px) / px) * 100, 2) : null;
-
-  if (brokeUp) {
-    return {
-      state: 'act-long',
-      label: '可执行',
-      tone: 'long',
-      headline: '突破成立，可以追多',
-      sub: `价格已站上 ${C.entryLow}，4 小时级别完成突破。`,
-      todo: `按方案 C 进场，止损 ${C.stop}，先看第一目标 ${C.targets[0]}。`,
-      gap: null,
-    };
-  }
-  if (inZoneA && weak1h) {
-    return {
-      state: 'act-short',
-      label: '可执行',
-      tone: 'short',
-      headline: '可以做空',
-      sub: `价格已进入 ${A.entryLow}–${A.entryHigh} 阻力区，短线动能已经转弱。`,
-      todo: `按方案 A 分两批进，止损 ${A.stop}，第一目标 ${A.targets[0]}。`,
-      gap: 0,
-    };
-  }
-  if (inZoneA) {
-    const testedNote =
-      A && A.tested ? `刚才冲到 ${A.recentHigh} 被打回，说明这道位确实有卖压；` : '价格已在阻力区，';
-    return {
-      state: 'loaded',
-      label: '等确认',
-      tone: 'short',
-      headline: '位置到了，等一个确认信号',
-      sub: `${testedNote}但 1 小时还没转弱，现在空就是猜顶。`,
-      todo: `等 1 小时收阴或 MACD 柱翻负，再按方案 A 进场，止损 ${A.stop}。`,
-      gap: 0,
-    };
-  }
-  if (A && checksA >= 3) {
-    return {
-      state: 'armed',
-      label: '挂单等待',
-      tone: 'wait',
-      headline: '现在别下单，等价格自己走到位',
-      sub: `方向偏空，但还差 ${Math.abs(gap)}% 才到 ${A.entryLow}。在 ${A.entryLow} 下方追空，止损容易被反复扫。`,
-      todo: `在 ${A.entryLow} 设提醒。到位后看 1 小时有没有转弱，再决定。`,
-      gap,
-    };
-  }
-  return {
-    state: 'wait',
-    label: '观望',
-    tone: 'wait',
-    headline: '现在多空都没有优势',
-    sub: '价格卡在中间，两个方向的下单理由都不够。',
-    todo: `等 ${A ? A.entryLow : '上方阻力'} 或 ${plans.find((p) => p.id === 'B')?.entryLow || '下方支撑'} 被有效突破。`,
-    gap,
-  };
-}
-
-/* ------------------------------------------------------------------ *
  * 为什么：把指标翻译成大白话
  * ------------------------------------------------------------------ */
 function buildReasons(ctx) {
-  const { px, daily, d1, h4, h1, lsr, etf, fg, keyRes, keySup, leverage } = ctx;
+  const { d1, h4, h1, lsr, etf, fg, keyRes, leverage } = ctx;
   const out = [];
-
-  if (d1.adx) {
-    out.push({
-      tone: d1.adx.ndi > d1.adx.pdi ? 'bear' : 'bull',
-      title: '大方向',
-      text:
-        d1.adx.ndi > d1.adx.pdi
-          ? `日线是强下跌趋势（ADX ${round(d1.adx.adx, 0)}），价格比 200 日均线低 ${round((1 - px / daily.ma200) * 100, 0)}%`
-          : `日线趋势偏上（ADX ${round(d1.adx.adx, 0)}），价格在 200 日均线附近`,
-    });
+  for (const [name, stats] of [['1H', h1], ['4H', h4]]) {
+    if (stats.macd) out.push({ tone: stats.macd.macd < 0 ? 'bear' : 'bull', title: `${name} 已收盘动能`,
+      text: `MACD 线 ${stats.macd.macd}，柱 ${stats.macd.hist}；柱的正负不等于价格的涨跌方向。` });
   }
-  if (keyRes) {
-    const srcs = keyRes.sources.slice(0, 3).join('、');
-    out.push({
-      tone: 'bear',
-      title: '头顶阻力',
-      text: `上方 ${round(((keyRes.price - px) / px) * 100, 2)}% 就是 ${keyRes.price} 这道阻力（${srcs}）`,
-    });
-  }
-  if (h1.macd && h4.macd) {
-    out.push({
-      tone: h4.macd.hist > 0 && h1.macd.hist > 0 ? 'mixed' : 'bear',
-      title: '短线动能',
-      text:
-        h4.macd.hist > 0
-          ? `1 小时和 4 小时的动能在转正，反弹是真的；但 4 小时还没越过阻力，不算突破`
-          : `动能正在转弱，反弹没有延续`,
-    });
-  }
-  if (lsr) {
-    out.push({
-      tone: lsr > 2.5 ? 'bear' : 'neutral',
-      title: '散户站哪边',
-      text: `多空账户比 ${round(lsr, 2)}，约 ${Math.round((lsr / (1 + lsr)) * 100)}% 的账户在做多，而且价格越跌他们越多`,
-    });
-  }
-  if (etf) {
-    out.push({
-      tone: etf.last5 < 0 ? 'bear' : 'bull',
-      title: '机构资金',
-      text: `现货 ETF 近 5 日净${etf.last5 < 0 ? '流出' : '流入'} ${Math.abs(etf.last5)} 百万美元，本月累计 ${etf.mtd} 百万，每次反弹都有卖压`,
-    });
-  }
-  if (fg) {
-    out.push({
-      tone: fg.value < 25 ? 'neutral' : 'neutral',
-      title: '市场情绪',
-      text: `恐惧贪婪指数 ${fg.value}（极度恐惧），处在底部区域，但底部区域不等于买点`,
-    });
-  }
-  if (leverage && leverage.key !== 'flat') {
-    out.push({ tone: leverage.tone, title: '资金性质', text: leverage.note });
-  }
+  if (d1.adx) out.push({ tone: 'neutral', title: '日线背景', text: `ADX ${d1.adx.adx}，+DI ${d1.adx.pdi} / −DI ${d1.adx.ndi}；只作背景，不替代日内确认。` });
+  if (keyRes) out.push({ tone: 'neutral', title: '结构位置', text: `最近上方结构位 ${keyRes.price}（${keyRes.sources.slice(0, 3).join('、')}）；触价不是入场确认。` });
+  if (lsr) out.push({ tone: 'neutral', title: '合约账户比例', text: `OKX 多空账户比 ${round(lsr, 2)}；统计账户数，不代表资金量，也不能据此推断散户或下一步方向。` });
+  if (etf) out.push({ tone: 'neutral', title: '低频资金背景', text: `最近 5 条已披露 ETH ETF 合计 ${etf.last5} 百万美元；不用于解释当前这根 K 线。` });
+  if (leverage) out.push({ tone: leverage.tone, title: '价格与 OI', text: leverage.note });
+  else if (fg) out.push({ tone: 'neutral', title: '情绪背景', text: `情绪指数 ${fg.value}；低分不等于见底，高分不等于见顶。` });
   return out.slice(0, 7);
 }
 
-/**
- * 价格 × 持仓量 的 2×2：判断这波涨跌是「新钱进场」还是「平仓离场」。
- * 这是 K 线算不出来的信息，也是唯一值得从衍生品数据里加的一项。
- */
 function leverageState(pricePct, oiPct) {
-  if (pricePct == null || oiPct == null) return null;
-  const up = pricePct >= 0;
-  const adding = oiPct > 0.15;
-  const cutting = oiPct < -0.15;
-  const p = `${pricePct > 0 ? '+' : ''}${pricePct.toFixed(2)}%`;
-  const o = `${oiPct > 0 ? '+' : ''}${oiPct.toFixed(2)}%`;
-  if (up && adding)
-    return { key: 'long-add', label: '多头加仓', tone: 'bull', note: `24h 价 ${p}、持仓 ${o} —— 新钱进场，上涨有承接` };
-  if (up && cutting)
-    return { key: 'short-cover', label: '空头回补', tone: 'mixed', note: `24h 价 ${p}、持仓 ${o} —— 空头平仓推动，涨不远` };
-  if (!up && adding)
-    return { key: 'short-add', label: '空头加仓', tone: 'bear', note: `24h 价 ${p}、持仓 ${o} —— 新空头进场，下跌有燃料` };
-  if (!up && cutting)
-    return { key: 'long-exit', label: '多头离场', tone: 'mixed', note: `24h 价 ${p}、持仓 ${o} —— 多头平仓，跌势可能接近尾声` };
-  return { key: 'flat', label: '持仓平稳', tone: 'neutral', note: `24h 价 ${p}、持仓 ${o} —— 没有明显的新钱进出` };
+  if (!Number.isFinite(pricePct) || !Number.isFinite(oiPct)) return null;
+  const priceLabel = pricePct >= 0 ? '价涨' : '价跌';
+  const oiLabel = oiPct > 0.15 ? '仓增' : oiPct < -0.15 ? '仓减' : '仓稳';
+  return { key: oiLabel === '仓稳' ? 'flat' : 'context', label: `${priceLabel} / ${oiLabel}`, tone: 'neutral',
+    note: `约 24h 价格 ${pricePct.toFixed(2)}%、OI ${oiPct.toFixed(2)}%。OI 是未平仓合约规模；不能单凭这两项确定多空开平仓或价格见底。` };
 }
 
 /* ------------------------------------------------------------------ *
@@ -536,7 +411,8 @@ async function buildSnapshot() {
     settle(errors, 'okx:oiHist', api.oiHist),
   ]);
 
-  if (!tick) {
+  if (!Array.isArray(tick) || !tick[0] || !(+tick[0].last > 0) || !Number.isFinite(+tick[0].last)) {
+    if (tick) errors.push('okx:spot:invalid');
     return { ok: false, errors, ts: Date.now() };
   }
 
@@ -547,6 +423,11 @@ async function buildSnapshot() {
   const b4 = B(h4);
   const bD = B(d1);
   const b15 = B(m15);
+  const now = Date.now();
+  const barSet = { h1: b1, h4: b4, d1: bD, m15: b15 };
+  const c1 = reviewEngine.closed(b1, 'h1', now);
+  const c4 = reviewEngine.closed(b4, 'h4', now);
+  const cD = reviewEngine.closed(bD, 'd1', now);
 
   const tf = (bars, label) => {
     const closes = bars.map((b) => b.c);
@@ -591,7 +472,7 @@ async function buildSnapshot() {
     vwap60: round(ta.vwap(bD, 60), 2),
   };
 
-  const lvSet = buildLevels(bD, b4, b1, px);
+  const lvSet = buildLevels(cD, c4, c1, px);
   const levels = lvSet.display;
 
   const f = fund && fund[0];
@@ -629,47 +510,14 @@ async function buildSnapshot() {
   const distTo = (v) => (v ? round(((v - px) / px) * 100, 2) : null);
 
   const scenarios = [
-    {
-      id: 'A',
-      title: '冲高受阻 · 做空',
-      weight: 45,
-      action: '1H 阴包阳或 4H 长上影后入场，止损 1,706',
-      checks: [
-        { text: '现价距最近强阻 < 1%', ok: nearestRes ? Math.abs(distTo(nearestRes.price)) < 1 : false },
-        { text: '4H ADX < 25（整理而非加速）', ok: h4Stats.adx ? h4Stats.adx.adx < 25 : false },
-        { text: '日线 -DI 领先 +DI（主趋势向下）', ok: dStats.adx ? dStats.adx.ndi > dStats.adx.pdi : false },
-        { text: 'ETF 近 5 日净流出为负', ok: etf ? etf.last5 < 0 : false },
-      ],
-    },
-    {
-      id: 'B',
-      title: '破位下行 · 加速',
-      weight: 30,
-      action: '失守 1,650 且持仓量上升，目标 1,602 / 1,536',
-      checks: [
-        { text: '现价低于 1H MA20', ok: h1Stats.ma20 ? px < h1Stats.ma20 : false },
-        { text: '4H MACD 柱为负', ok: h4Stats.macd ? h4Stats.macd.hist < 0 : false },
-        { text: '资金费率 < 0.005%/8h', ok: fundingRate != null ? fundingRate < 0.00005 : false },
-        { text: '距下方关键支撑 < 1.5%', ok: nearestSup ? Math.abs(distTo(nearestSup.price)) < 1.5 : false },
-      ],
-    },
-    {
-      id: 'C',
-      title: '突破延续 · 做多',
-      weight: 25,
-      action: '4H 收于 1,692 上方且放量，目标 1,730 / 1,755',
-      checks: [
-        { text: '现价站上 4H MA42', ok: h4Stats.ma42 ? px > h4Stats.ma42 : false },
-        { text: '4H MACD 柱为正', ok: h4Stats.macd ? h4Stats.macd.hist > 0 : false },
-        { text: '日线 MACD 柱为正（下行动能衰减）', ok: dStats.macd ? dStats.macd.hist > 0 : false },
-        { text: '当前 1H 成交量 > 20 小时均量', ok: volAvg20 ? volLast > volAvg20 : false },
-      ],
-    },
+    { id: 'up', title: '上涨条件', action: nearestRes ? `连续两根已收盘 15m 高于 ${nearestRes.price}，再检查 4H 确认与成本；跌回该位重新评估。` : '缺少上方结构位，等待数据', checks: [] },
+    { id: 'down', title: '下跌条件', action: nearestSup ? `连续两根已收盘 15m 低于 ${nearestSup.price}，再检查 4H 确认；收回该位重新评估。` : '缺少下方结构位，等待数据', checks: [] },
+    { id: 'range', title: '区间观察', action: nearestSup && nearestRes ? `观察 ${nearestSup.price}–${nearestRes.price} 两侧；区间中部不视为位置优势，突破后区间假设失效。` : '区间数据不全', checks: [] },
   ];
 
   const states = [
     {
-      name: '主趋势',
+      name: '日线背景',
       tone: dStats.adx && dStats.adx.ndi > dStats.adx.pdi ? 'bear' : 'bull',
       value: dStats.adx ? `ADX ${dStats.adx.adx} · -DI ${dStats.adx.ndi}` : '—',
       note: dStats.adx && dStats.adx.adx > 25 ? '强趋势' : '趋势偏弱',
@@ -690,7 +538,7 @@ async function buildSnapshot() {
       name: '持仓结构',
       tone: lsrLast && lsrLast > 2.5 ? 'bear' : 'neutral',
       value: lsrLast ? `多空账户 ${lsrLast}` : '—',
-      note: '散户偏多为反向信号',
+      note: '账户数比例，不代表资金或交易方向',
     },
     {
       name: '杠杆结构',
@@ -708,14 +556,24 @@ async function buildSnapshot() {
 
   const volPct = round((((+s.volCcy24h || 0) / 1e6) * 1), 1);
 
-  const plans = buildPlans(lvSet, px, b1);
-  const decision = buildDecision(px, plans, { h1: h1Stats, h4: h4Stats, d1: dStats }, scenarios);
+  const plans = buildPlans(lvSet, px, c1);
+  const review = reviewEngine.buildReview({ now, px, quoteTs: Number(s.ts), bars: barSet, plans });
+  for (const plan of plans) {
+    plan.confirmation = review.plans[plan.id];
+    plan.validUntil = review.plans[plan.id].validUntil;
+    plan.trigger = plan.confirmation.checks.map(c => c.text).join('；');
+    plan.preferred = review.regime.bias === 'up' ? plan.id === 'C' : review.regime.bias === 'down' && plan.id === 'A';
+    plan.tag = plan.preferred ? '顺向研究' : review.regime.bias === 'unclear' ? '分歧待证' : (plan.side === 'long') !== (review.regime.bias === 'up') ? '逆向待证' : '顺向备选';
+    plan.mode = 'research';
+    plan.statisticalEdge = 'unverified';
+  }
+  const decision = reviewEngine.decision(review, plans, px);
   const reasons = buildReasons({
     px,
     daily,
-    d1: dStats,
-    h4: h4Stats,
-    h1: h1Stats,
+    d1: tf(cD, '1D'),
+    h4: tf(c4, '4H'),
+    h1: tf(c1, '1H'),
     lsr: lsrLast,
     etf,
     fg: fgNow ? { value: +fgNow.value, label: fgNow.value_classification } : null,
@@ -726,7 +584,9 @@ async function buildSnapshot() {
 
   return {
     ok: true,
-    ts: Date.now(),
+    ts: now,
+    source: { exchange: 'OKX', instrument: 'ETH-USDT', quoteAt: Number(s.ts) || null, fetchedAt: now },
+    review,
     errors,
     price: {
       last: round(px, 2),
@@ -742,7 +602,7 @@ async function buildSnapshot() {
       fundingAnnual: fundingRate != null ? round(fundingRate * 3 * 365 * 100, 2) : null,
       nextFundingTime: f ? +f.nextFundingTime : null,
       oiUsd: o ? round(+o.oiUsd / 1e9, 2) : null,
-      oiEth: o ? round(+o.oi / 1e3, 1) : null,
+      oiEth: o ? round(+o.oiCcy / 1e3, 1) : null,
       lsr: lsrLast,
       oi1hPct: oi1Pct,
       oi24hPct: oi24Pct,
@@ -842,6 +702,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`ETH 结构台 → http://${HOST}:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`ETH 结构台 → http://${HOST}:${PORT}`);
+  });
+}
+module.exports = { buildSnapshot, buildPlans, leverageState };

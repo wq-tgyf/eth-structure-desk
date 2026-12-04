@@ -1,13 +1,13 @@
 {
   "name": "eth-structure-desk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "ETH 实时结构与点位面板：多源行情聚合 + 指标计算 + 情景触发",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "check": "node tools/check.js",
-    "test": "node --test test/smoke.test.js",
+    "test": "node --test test/smoke.test.js test/risk.test.js test/review.test.js test/snapshot.test.js",
     "backtest": "node tools/backtest.js"
   },
   "engines": {

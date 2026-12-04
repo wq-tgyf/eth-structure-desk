@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0a0e13" />
-  <title>ETH 结构台 · 下单建议</title>
+  <title>ETH 结构台 · 研究与风险复核</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0e13'/%3E%3Cpath d='M16 6l7.5 10L16 26l-7.5-10z' fill='%23d8a341'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <a class="skip-link" href="#main">跳到下单建议</a>
+  <a class="skip-link" href="#main">跳到当前判断</a>
   <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <header class="tape">
@@ -56,7 +56,7 @@
         <p class="todo" id="v-todo"></p>
       </div>
       <figure class="mini-wrap">
-        <canvas id="mini" role="img" aria-label="近 60 根 1 小时 K 线与关键位"></canvas>
+        <canvas id="mini" role="img" aria-label="近 44 根 1 小时 K 线与关键位"></canvas>
       </figure>
     </section>
 
@@ -80,10 +80,6 @@
         <button type="button" id="posUndoBtn" class="btn btn--quiet">撤销</button>
       </div>
       <p id="posErr" class="poserr" role="status" aria-live="polite" hidden></p>
-      <div id="adoptNote" class="adopt" role="status" hidden>
-        <span id="adoptText"></span>
-        <button type="button" id="adoptUndo" class="btn btn--quiet">撤销</button>
-      </div>
       <div id="drift" class="drift" role="status" hidden></div>
       <div class="posgrid" id="posStats"></div>
       <div class="posalerts" id="posAlerts"></div>
@@ -103,20 +99,54 @@
 
     <section class="plans" aria-labelledby="plans-h">
       <header class="plans__head">
-        <h2 id="plans-h">下单清单</h2>
+        <h2 id="plans-h">研究预案</h2>
         <form class="sizing" autocomplete="off">
-          <label>账户权益
+          <label>测算权益
             <input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" />
             <span>USDT</span>
           </label>
           <label>单笔风险
-            <input id="risk" name="risk" type="number" min="0.1" max="10" step="0.1" value="1" inputmode="decimal" autocomplete="off" />
+            <input id="risk" name="risk" type="number" min="0.01" max="1" step="0.05" value="0.5" inputmode="decimal" autocomplete="off" />
             <span>%</span>
           </label>
         </form>
       </header>
+      <div class="research-meta" id="researchMeta">等待来源与已收盘数据核验</div>
+      <details class="cost-settings">
+        <summary>成本假设与风险上限</summary>
+        <div class="review-fields">
+          <label>每侧手续费 %<input id="feePct" type="number" min="0" max="5" step="0.01" value="0.05" inputmode="decimal" /></label>
+          <label>每侧预计滑点 %<input id="slippagePct" type="number" min="0" max="5" step="0.01" value="0.02" inputmode="decimal" /></label>
+          <label>预计不利资金费 %<input id="fundingPct" type="number" min="0" max="5" step="0.001" value="0" inputmode="decimal" /></label>
+        </div>
+        <p class="review-hint">这些是可调整的测算假设，不是账户费率。默认不加杠杆，数量受权益限制；单笔风险不超过 1%，第一目标净盈亏比至少 2:1。止损成交可能比估算更差，数量仍需按交易所规格核对。</p>
+      </details>
       <div class="cards" id="cards"></div>
-      <p class="plans__note">方案由实时点位推导，每 20 秒可能变化；盈亏比按「进场中值 → 第一目标 / 止损」计算，仓位按你填的风险倒推。计划亏损不含手续费、资金费与滑点，止损价也不保证成交。这是分析，不是投资建议。</p>
+      <p class="plans__note">预案由已收盘结构位推导；15m 只确认时机，1H / 4H 决定日内结构。数量与净盈亏比计入上述成本，按入场中值测算，实际成交后须重算。硬止损是入场后的边界，不等于等待触发时的取消线。现有回测未证明统计优势，新增规则尚未独立验证；这里不提供实盘准入或自动下单。</p>
+      <details class="preflight" id="preflight">
+        <summary>交易前复核与判断记录</summary>
+        <form id="reviewForm" autocomplete="off">
+          <label>检查预案<select id="reviewPlan"><option value="">先选一份预案</option></select></label>
+          <p id="frozenPlan" class="review-hint">选择后保留当时点位与到期时间，轮询不会偷偷改变止损或目标。</p>
+          <label class="review-thesis">判断依据<textarea id="reviewThesis" rows="2" maxlength="1000" placeholder="一句话说明依据，以及什么证据会推翻它" required></textarea></label>
+          <div class="review-fields">
+            <label>当日已亏 %<input id="dayLossPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
+            <label>当周已亏 %<input id="weekLossPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
+            <label>已有持仓风险 %<input id="openRiskPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
+            <label>连续亏损笔数<input id="consecutiveLosses" type="number" min="0" step="1" placeholder="未提供" inputmode="numeric" /></label>
+          </div>
+          <p class="review-hint">账户状态需要手动填写，未提供不会当成 0。日亏 2%、周亏 5%、连续亏损 3 笔或总风险超过 1% 时暂停新增风险；这些是初始研究上限，不是已经验证的最优参数。</p>
+          <div id="reviewResult" class="review-result"></div>
+          <div class="review-actions">
+            <button type="submit" class="btn" id="saveResearch" disabled>记录待触发研究预案</button>
+            <button type="button" class="btn btn--quiet" id="saveWatch">只记录观望</button>
+            <button type="button" class="btn btn--quiet" id="exportJournal">导出判断记录</button>
+          </div>
+          <p id="reviewMessage" role="status" class="review-hint"></p>
+        </form>
+        <ol id="journal" class="journal"></ol>
+        <p class="review-hint">仅保存在当前浏览器，下面只显示最近 5 条，导出包含全部；空间不足时拒绝新增，不覆盖旧记录。不含真实成交或胜率统计，导出后自行保管，不会上传 GitHub。</p>
+      </details>
       <div class="valid" id="valid" hidden></div>
     </section>
 
@@ -127,10 +157,10 @@
         <summary>名词解释：ADX、1R、阴包阳、共振位…</summary>
         <dl>
           <div><dt>1R / R 倍数</dt><dd>入场到止损的距离算 1R。赚 2R 就是赚了 2 倍于你在冒的风险；「距 1R」表示还差多少点达到这个倍数。</dd></div>
-          <div><dt>盈亏比（RR）</dt><dd>进场中值到第一目标的距离 ÷ 到止损的距离。1 : 1.5 表示赚的空间是亏的 1.5 倍。</dd></div>
+          <div><dt>净盈亏比</dt><dd>第一目标预计净收益 ÷ 止损预计损失；两侧手续费、滑点和预计不利资金费均计入。展示的是成本假设下的测算。</dd></div>
           <div><dt>ADX</dt><dd>趋势强度指标（0–100）。数字越大趋势越明显，但它不指示方向；40 表示强趋势。</dd></div>
           <div><dt>阴包阳 / 阳包阴</dt><dd>K 线形态：后一根实体完全吞没前一根。阴包阳常被当作短线转弱信号，阳包阴反之。</dd></div>
-          <div><dt>共振位</dt><dd>多个周期或指标同时指向的价格区间，通常更难一次穿过，所以拿来当支撑或阻力。</dd></div>
+          <div><dt>共振位</dt><dd>多个周期或指标指向接近的价格区间。来源可能相关，不代表多份独立证据，也不保证能够撑住或压住价格。</dd></div>
           <div><dt>多空账户比</dt><dd>交易所里做多的账户数 ÷ 做空的账户数。统计的是账户，不是资金量。</dd></div>
           <div><dt>ETF 净流向</dt><dd>现货 ETF 当日申购减赎回的净额，正数是净流入、负数是净流出，单位百万美元。</dd></div>
           <div><dt>恐惧贪婪指数</dt><dd>0–100 的情绪分：越低越恐慌，越高越贪婪。它是情绪，不是买卖信号。</dd></div>
@@ -174,6 +204,8 @@
     </details>
   </main>
 
+  <script src="/risk.js"></script>
+  <script src="/review-ui.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
