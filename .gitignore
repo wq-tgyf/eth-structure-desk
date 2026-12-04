@@ -1,0 +1,11 @@
+node_modules/
+.impeccable/
+*.log
+_backup/
+_review/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+data/local/

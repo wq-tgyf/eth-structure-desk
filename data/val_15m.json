@@ -1,0 +1,46 @@
+{
+  "generatedAt": 1796030697954,
+  "sample": {
+    "bars": 5800,
+    "from": "2026-09-30",
+    "to": "2026-11-30",
+    "changePct": -38.5
+  },
+  "costR": 0.2,
+  "rule": {
+    "1": {
+      "n": 166,
+      "winRate": 54.2,
+      "expectancy": 0.084,
+      "se": 0.078,
+      "net": -0.116,
+      "avgBars": 15.1
+    },
+    "2": {
+      "n": 166,
+      "winRate": 41,
+      "expectancy": 0.229,
+      "se": 0.115,
+      "net": 0.029,
+      "avgBars": 23.9
+    }
+  },
+  "baseline": {
+    "1": {
+      "n": 1849,
+      "winRate": 51.6,
+      "expectancy": 0.033,
+      "net": -0.167
+    },
+    "2": {
+      "n": 1849,
+      "winRate": 39.1,
+      "expectancy": 0.173,
+      "net": -0.027
+    }
+  },
+  "diff": {
+    "1": 0.051,
+    "2": 0.056
+  }
+}

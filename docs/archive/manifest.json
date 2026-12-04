@@ -1,0 +1,96 @@
+{
+  "archivedOn": "2026-12-04",
+  "sourceHead": "e592643c79bee85be2926916570ab06c8a77ce99",
+  "sourceCommitCount": 9,
+  "sourceWorkingChanges": [
+    "public/app.js",
+    "public/index.html",
+    "public/styles.css",
+    "HANDOFF.md"
+  ],
+  "package": {
+    "file": "eth-structure-desk-20261204.zip",
+    "bytes": 65071,
+    "sha256": "c4a2bd2ca81643cc35e20c4a923e00a70ae37fffe7e858b1e6a8d6f8d1d4306f"
+  },
+  "files": [
+    {
+      "path": "data/validation.json",
+      "bytes": 743,
+      "sha256": "81a60381aae652dc0b26a51af98f50faf5b4ba53c692038a7afde6242788dbed",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "data/val_15m.json",
+      "bytes": 743,
+      "sha256": "4047b67e4b15e1181d8426cdb50d5efaf5f56c4c165a374ff4cf0ff33480634a",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "data/val_1h.json",
+      "bytes": 736,
+      "sha256": "f04db27ba30f6a20b8f0f6aa3afeb4b82f3c0aab75048246baebb97930dc5fd8",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "lib/ta.js",
+      "bytes": 3940,
+      "sha256": "32231a4adf802607cb17a7be85bd06d3c844dafda85781f058ecb94a17c7c94d",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "public/app.js",
+      "bytes": 60422,
+      "sha256": "44ebdfb7c8f01299b7f55308a27b0360cfc9e43a4859b747aac49db9f9d1d618",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "public/index.html",
+      "bytes": 9361,
+      "sha256": "6ccdc2e9361c48cb3b9ef97d3406a2fd6c0ac827b57b806058fe1bf75f31a996",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "public/styles.css",
+      "bytes": 40428,
+      "sha256": "e08bc53bb10f65532dc3624228d721a6c8fcb6ca8d62792951ee29b9d2f4227d",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "tools/backtest.js",
+      "bytes": 9079,
+      "sha256": "76fd3d46220b8be9dbdfdaf44f00a6d27e74793d993817e95c0ca759970d502b",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 39,
+      "sha256": "e91defd2c05154cfa59c6e6f8a9cc2d50c16ac75aba25d1c0cfb9e639c031e86",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "HANDOFF.md",
+      "bytes": 12266,
+      "sha256": "fe35e72022e830c346722335027679810dff79fa04a5b032248c1049c2965736",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "package.json",
+      "bytes": 290,
+      "sha256": "bf60121048de6ac12ebd61b93c25ee7c60b7481f22f45fb2f22b19af42c889e7",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "README.md",
+      "bytes": 9726,
+      "sha256": "7d220cf107347cd87064bb7dbb0f82df13e19f5dab1eed75c9dad92ccf199ac4",
+      "matchesSourceDirectory": true
+    },
+    {
+      "path": "server.js",
+      "bytes": 31611,
+      "sha256": "92a0ee4dd95771bd1aabc9b82e98966669de95ed0fe499dda035a1298fe6b41c",
+      "matchesSourceDirectory": true
+    }
+  ]
+}

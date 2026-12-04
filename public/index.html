@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0a0e13" />
+  <title>ETH 结构台 · 下单建议</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0e13'/%3E%3Cpath d='M16 6l7.5 10L16 26l-7.5-10z' fill='%23d8a341'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到下单建议</a>
+  <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="tape">
+    <h1 class="tape__brand">ETH 结构台</h1>
+    <div class="tape__quote">
+      <span class="tape__px" id="px">—</span>
+      <span class="tape__chg" id="chg">—</span>
+      <canvas class="spark" id="spark" width="140" height="34" aria-hidden="true"></canvas>
+    </div>
+    <p class="tape__meta">
+      <span id="fng">—</span>
+      <span>更新 <b id="stamp">—</b></span>
+      <button type="button" id="updown" class="updown" aria-label="涨跌配色">绿涨红跌</button>
+      <label class="refresh">刷新
+        <select id="refresh" aria-label="刷新频率">
+          <option value="1000">1 秒</option>
+          <option value="3000">3 秒</option>
+          <option value="5000" selected>5 秒</option>
+        </select>
+      </label>
+      <span class="dot" id="dot" aria-hidden="true"></span>
+    </p>
+  </header>
+
+  <div id="stale" class="stale" role="status" hidden>
+    <b>数据已过期</b>
+    <span id="staleMeta">暂停下单，等待重连</span>
+    <button type="button" id="staleRetry" class="btn btn--quiet">立即重试</button>
+  </div>
+
+  <div id="banner" class="banner" role="status" hidden></div>
+  <div id="alertbar" class="alertbar" aria-hidden="true" hidden></div>
+
+  <main id="main" aria-busy="true">
+    <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
+      <div class="verdict__body">
+        <p class="eyebrow" id="v-label">当前判断</p>
+        <h2 class="verdict__headline" id="v-headline">载入中…</h2>
+        <p class="verdict__sub" id="v-sub"></p>
+        <ul class="lights" id="v-lights"></ul>
+      </div>
+      <div class="verdict__todo">
+        <p class="eyebrow">下一步只做一件事</p>
+        <p class="todo" id="v-todo"></p>
+      </div>
+      <figure class="mini-wrap">
+        <canvas id="mini" role="img" aria-label="近 60 根 1 小时 K 线与关键位"></canvas>
+      </figure>
+    </section>
+
+    <section class="position" id="position" aria-labelledby="pos-h">
+      <header class="position__head">
+        <h2 id="pos-h">持仓监控</h2>
+        <form class="posform" autocomplete="off">
+          <label>方向<select id="pSide" name="posSide">
+            <option value="short">做空</option>
+            <option value="long">做多</option>
+          </select></label>
+          <label>入场<input id="pEntry" name="posEntry" type="number" step="0.01" inputmode="decimal" autocomplete="off" /></label>
+          <label>止损<input id="pStop" name="posStop" type="number" step="0.01" inputmode="decimal" autocomplete="off" /></label>
+          <label>数量 ETH<input id="pQty" name="posQty" type="number" step="0.01" inputmode="decimal" autocomplete="off" /></label>
+          <button type="button" id="pNotify" class="btn">开启提醒</button>
+          <button type="button" id="pFlat" class="btn btn--quiet">标记已平仓</button>
+        </form>
+      </header>
+      <div id="posUndo" class="posundo" role="status" hidden>
+        <span>已标记平仓（保留入场/止损）</span>
+        <button type="button" id="posUndoBtn" class="btn btn--quiet">撤销</button>
+      </div>
+      <p id="posErr" class="poserr" role="status" aria-live="polite" hidden></p>
+      <div id="adoptNote" class="adopt" role="status" hidden>
+        <span id="adoptText"></span>
+        <button type="button" id="adoptUndo" class="btn btn--quiet">撤销</button>
+      </div>
+      <div id="drift" class="drift" role="status" hidden></div>
+      <div class="posgrid" id="posStats"></div>
+      <div class="posalerts" id="posAlerts"></div>
+      <div class="pricealerts">
+        <h3>价格提醒<em>与持仓无关</em></h3>
+        <div id="priceChips" class="pchips"></div>
+        <div id="paLog" class="palog" hidden></div>
+        <form id="paForm" class="paform" autocomplete="off">
+          <label class="sr-only" for="paPrice">自定义提醒价格</label>
+          <input id="paPrice" name="alertPrice" type="number" step="0.01" inputmode="decimal" placeholder="自定义价格" autocomplete="off" />
+          <button type="submit" class="btn btn--quiet">添加</button>
+          <button type="button" id="paAuto" class="btn">用当前关键位</button>
+        </form>
+        <p id="paHint" class="pahint" role="status" hidden></p>
+      </div>
+    </section>
+
+    <section class="plans" aria-labelledby="plans-h">
+      <header class="plans__head">
+        <h2 id="plans-h">下单清单</h2>
+        <form class="sizing" autocomplete="off">
+          <label>账户权益
+            <input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" />
+            <span>USDT</span>
+          </label>
+          <label>单笔风险
+            <input id="risk" name="risk" type="number" min="0.1" max="10" step="0.1" value="1" inputmode="decimal" autocomplete="off" />
+            <span>%</span>
+          </label>
+        </form>
+      </header>
+      <div class="cards" id="cards"></div>
+      <p class="plans__note">方案由实时点位推导，每 20 秒可能变化；盈亏比按「进场中值 → 第一目标 / 止损」计算，仓位按你填的风险倒推。计划亏损不含手续费、资金费与滑点，止损价也不保证成交。这是分析，不是投资建议。</p>
+      <div class="valid" id="valid" hidden></div>
+    </section>
+
+    <section class="why" aria-labelledby="why-h">
+      <h2 id="why-h">为什么是这个结论</h2>
+      <ul class="reasons" id="reasons"></ul>
+      <details class="glossary">
+        <summary>名词解释：ADX、1R、阴包阳、共振位…</summary>
+        <dl>
+          <div><dt>1R / R 倍数</dt><dd>入场到止损的距离算 1R。赚 2R 就是赚了 2 倍于你在冒的风险；「距 1R」表示还差多少点达到这个倍数。</dd></div>
+          <div><dt>盈亏比（RR）</dt><dd>进场中值到第一目标的距离 ÷ 到止损的距离。1 : 1.5 表示赚的空间是亏的 1.5 倍。</dd></div>
+          <div><dt>ADX</dt><dd>趋势强度指标（0–100）。数字越大趋势越明显，但它不指示方向；40 表示强趋势。</dd></div>
+          <div><dt>阴包阳 / 阳包阴</dt><dd>K 线形态：后一根实体完全吞没前一根。阴包阳常被当作短线转弱信号，阳包阴反之。</dd></div>
+          <div><dt>共振位</dt><dd>多个周期或指标同时指向的价格区间，通常更难一次穿过，所以拿来当支撑或阻力。</dd></div>
+          <div><dt>多空账户比</dt><dd>交易所里做多的账户数 ÷ 做空的账户数。统计的是账户，不是资金量。</dd></div>
+          <div><dt>ETF 净流向</dt><dd>现货 ETF 当日申购减赎回的净额，正数是净流入、负数是净流出，单位百万美元。</dd></div>
+          <div><dt>恐惧贪婪指数</dt><dd>0–100 的情绪分：越低越恐慌，越高越贪婪。它是情绪，不是买卖信号。</dd></div>
+          <div><dt>名义仓位</dt><dd>数量 × 价格，不是保证金。括号里的「权益 %」是它占你账户权益的比例。</dd></div>
+          <div><dt>待触发 / 已触发</dt><dd>「已触发」会显示第一次触发的时间；点一下已触发的价格提醒可以重新布防。</dd></div>
+        </dl>
+      </details>
+    </section>
+
+    <details class="detail" id="detail">
+      <summary>技术细节：K 线 · 点位阶梯 · ETF · 指标</summary>
+      <div class="detail__grid">
+        <figure class="chartbox">
+          <figcaption>
+            <span>走势与关键位<em id="chart-note"></em></span>
+            <span class="tfswitch" role="group" aria-label="切换图表周期">
+              <button type="button" class="tfbtn" data-tf="15m">15分</button>
+              <button type="button" class="tfbtn tfbtn--on" data-tf="1H">1小时</button>
+              <button type="button" class="tfbtn" data-tf="4H">4小时</button>
+            </span>
+          </figcaption>
+          <canvas id="chart" role="img" aria-label="ETH 走势与关键点位"></canvas>
+        </figure>
+        <div class="ladderbox">
+          <h3>点位阶梯</h3>
+          <div id="ladder" class="ladder"></div>
+        </div>
+        <div class="etfbox">
+          <h3>ETF 净流向<em id="etf-sum"></em></h3>
+          <div id="etf" class="etf"></div>
+        </div>
+        <div class="tfsbox">
+          <h3>多周期指标</h3>
+          <table class="tf" id="tf"></table>
+        </div>
+        <div class="statesbox">
+          <h3>状态矩阵</h3>
+          <div id="states" class="states"></div>
+        </div>
+      </div>
+    </details>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
