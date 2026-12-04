@@ -19,12 +19,12 @@
       <span>ETH 结构台<small>结构研究工作台</small></span>
     </a>
     <nav class="workspace-nav" aria-label="页面区域">
-      <a href="#verdict" aria-label="市场概览" aria-current="location"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>市场概览</span></a>
-      <a href="#plans" aria-label="研究预案"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 12h14M5 19h14"/><circle cx="8" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></svg><span>研究预案</span></a>
-      <a href="#position" aria-label="持仓与提醒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M5 15V9m7 6V4m7 11v-5"/></svg><span>持仓与提醒</span></a>
-      <a href="#detail" aria-label="技术细节"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 15l4-5 4 3 6-8"/></svg><span>技术细节</span></a>
+      <a href="#verdict" aria-label="市场概览" aria-current="location"><svg aria-hidden="true"><use href="/vendor/lucide.svg#panels-top-left"></use></svg><span>市场概览</span></a>
+      <a href="#plans" aria-label="研究预案"><svg aria-hidden="true"><use href="/vendor/lucide.svg#sliders-horizontal"></use></svg><span>研究预案</span></a>
+      <a href="#position" aria-label="持仓与提醒"><svg aria-hidden="true"><use href="/vendor/lucide.svg#wallet"></use></svg><span>持仓与提醒</span></a>
+      <a href="#detail" aria-label="技术细节"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg><span>技术细节</span></a>
     </nav>
-    <div class="sidebar__foot"><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p><small>v0.3.0</small></div>
+    <div class="sidebar__foot"><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p><small>v0.4.0</small></div>
   </aside>
 
   <div class="workspace">
@@ -37,13 +37,12 @@
       <canvas class="spark" id="spark" width="140" height="34" aria-hidden="true"></canvas>
     </div>
     <div class="tape__meta">
-      <span>更新 <b id="stamp">—</b></span>
-      <span class="dot" id="dot" aria-hidden="true"></span>
+      <div class="feed-state"><span class="dot" id="dot" aria-hidden="true"></span><span id="feedLabel">连接行情</span><b id="stamp">—</b><small id="quoteAge">—</small></div><span class="latency" id="latency">— ms</span>
       <details class="preferences" id="preferences">
-        <summary aria-label="显示与刷新设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></summary>
+        <summary aria-label="显示与刷新设置"><svg aria-hidden="true"><use href="/vendor/lucide.svg#sliders-horizontal"></use></svg></summary>
         <div class="preferences__body"><b>显示与刷新</b><span id="fng">—</span>
           <button type="button" id="updown" class="updown" aria-label="涨跌配色">绿涨红跌</button>
-          <label class="refresh">刷新频率<select id="refresh" aria-label="刷新频率"><option value="1000">1 秒</option><option value="3000">3 秒</option><option value="5000" selected>5 秒</option></select></label>
+          <label class="refresh">报价刷新<select id="refresh" aria-label="报价刷新频率"><option value="1000" selected>1 秒</option><option value="3000">3 秒</option><option value="5000">5 秒</option></select></label><p class="settings-note">结构每 10 秒检查；ETF 等背景数据独立更新。</p>
         </div>
       </details>
     </div>
@@ -59,7 +58,11 @@
   <div id="alertbar" class="alertbar" aria-hidden="true" hidden></div>
 
   <main id="main" aria-busy="true">
-    <div class="page-heading"><div><h1>市场概览</h1><p>ETH 行情、日内结构与下一步</p></div><button type="button" class="btn" data-open-review>打开复核<span aria-hidden="true"> ↗</span></button></div>
+    <div class="page-heading"><div><h1>市场工作台</h1><p>ETH / USDT <span class="inline-mode">研究模式</span></p></div><button type="button" class="btn" data-open-review><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg>打开复核</button></div>
+    <section class="market-strip" aria-label="市场数据与更新状态">
+      <div><span>24h 最高</span><b id="dayHigh">—</b></div><div><span>24h 最低</span><b id="dayLow">—</b></div><div><span>24h 成交额 / USDT</span><b id="dayVolume">—</b></div>
+      <div class="structure-status" id="structureStatus"><span>结构更新时间</span><b id="structureStamp">等待结构数据</b><small id="pollLabel">1 秒报价</small></div>
+    </section>
     <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
       <div class="verdict__body">
         <p class="eyebrow" id="v-label">当前判断</p>
@@ -72,8 +75,14 @@
         <p class="todo" id="v-todo"></p>
       </div>
       <figure class="mini-wrap">
-        <figcaption><span>1 小时结构</span><span>近 44 根 K 线 · 含未收盘参考</span></figcaption>
-        <canvas id="mini" role="img" aria-label="近 44 根 1 小时 K 线与关键位"></canvas>
+        <figcaption class="market-chart-toolbar"><span><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
+          <span class="chart-segments" role="group" aria-label="主图周期"><button type="button" data-market-tf="15m" aria-pressed="false">15m</button><button type="button" data-market-tf="1H" aria-pressed="true">1H</button><button type="button" data-market-tf="4H" aria-pressed="false">4H</button></span>
+          <button type="button" class="chart-fit" id="chartFit" aria-label="还原图表视野"><svg aria-hidden="true"><use href="/vendor/lucide.svg#maximize-2"></use></svg></button>
+        </figcaption>
+        <p class="chart-values" id="chartValues">等待 K 线数据</p>
+        <div id="marketChart" aria-label="ETH 交互 K 线图，支持缩放与十字线" aria-describedby="marketChartStatus"></div>
+        <canvas id="mini" role="img" aria-label="ETH 结构 K 线备用图" hidden></canvas>
+        <div class="chart-foot"><span id="marketChartStatus">等待结构数据</span><span>含未收盘参考</span></div>
       </figure>
     </section>
 
@@ -184,7 +193,7 @@
         <div class="statesbox"><h3>状态矩阵</h3><div id="states" class="states"></div></div>
       </div>
     </details>
-    <footer class="workspace-footer"><span>ETH 结构台</span><span>判断记录保存在此浏览器 · v0.3.0</span></footer>
+    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.4.0</span></footer>
   </main>
   </div>
 
@@ -218,6 +227,9 @@
     </div>
   </dialog>
 
+  <script src="/vendor/lightweight-charts-5.3.0.js"></script>
+  <script src="/quote-state.js"></script>
+  <script src="/market-chart.js"></script>
   <script src="/risk.js"></script>
   <script src="/workspace.js"></script>
   <script src="/review-ui.js"></script>

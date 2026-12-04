@@ -4,6 +4,10 @@
 
 当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04。
 
+## v0.4.0：快速报价与交互图表
+
+报价独立每 1 秒请求（可选 1 / 3 / 5 秒），结构每 10 秒检查，ETF 等背景源异步加载，慢背景源不会阻塞报价或核心结构。显示报价时间、结构更新时间及请求耗时；旧报价和乱序响应不覆盖新数据。主图接入本地固定版本的 Lightweight Charts，支持 15m / 1H / 4H、缩放、十字线和实时价格线；Lucide 统一图标。说明、性能样本和组件许可见 [LIVE_DATA_AND_COMPONENTS.md](docs/LIVE_DATA_AND_COMPONENTS.md)。
+
 ## v0.3.0：工作台界面重设计
 
 采用 Apple 交互原则重排为石墨色工作台：桌面侧栏、手机底部导航、判断与结构图并排、可展开条件的预案卡片，以及独立的风险复核面板。保留现有成本与风控规则，未接入自动交易。设计取舍、文件入口和验收方式见 [UI_REDESIGN.md](docs/UI_REDESIGN.md)。
@@ -14,7 +18,7 @@
 
 ## 快速启动
 
-Node.js >=18，运行时零第三方依赖，无需安装或构建：
+Node.js >=18，服务端零第三方依赖；前端组件随仓库固定版本保存，无需安装或构建：
 
 ```powershell
 node server.js
@@ -50,7 +54,7 @@ node --use-env-proxy server.js
 - 行情、多周期指标、结构位聚类、条件方案与决策状态。
 - 持仓监控、R 与仓位计算、到价提醒、提醒记录、涨跌配色偏好。
 - 首屏紧凑 K 线、手机布局、键盘操作、部分数据失败降级。
-- 原生前端默认 5 秒轮询，可选 1/3/5 秒；提醒依赖页面持续打开。
+- 前端默认每 1 秒请求报价，可选 1/3/5 秒；结构每 10 秒检查。隐藏标签暂停定时请求，回到页面立即刷新；提醒依赖页面持续打开。
 - 持仓、提醒与研究判断保存在当前浏览器的 `localStorage`；研究记录可导出，没有服务器账本或跨设备同步。
 - 单笔默认风险 0.5%、上限 1%，不加杠杆；成本假设可修改，第一目标净 RR 至少 2:1。账户风险资料须手动填写，空白不视为通过。
 
@@ -64,6 +68,8 @@ node --use-env-proxy server.js
 | `public/risk.js` | 服务端与浏览器共用的成本 / 数量 / 风险审查 |
 | `public/review-ui.js` | 交易前复核、冻结预案、浏览器判断记录与导出 |
 | `public/workspace.js` / `public/workspace.css` | 工作台布局、导航、原生复核面板与临界阻尼弹簧 |
+| `public/market-chart.js` / `public/quote-state.js` | 交互主图与报价时效 / 乱序保护 |
+| `lib/background-feed.js` / `public/vendor/` | 非阻塞背景缓存与固定版本的前端组件 / 许可证 |
 | `public/` | 页面、样式、渲染、持仓与提醒 |
 | `tools/backtest.js` | 历史 K 线回测工具 |
 | `data/*.json` | 已有回测结果快照 |
@@ -80,6 +86,7 @@ node --use-env-proxy server.js
 | 请求 | 行为 |
 | --- | --- |
 | `GET /api/health` | 健康状态与缓存条目数 |
+| `GET /api/quote` | 轻量报价、交易所时间、fresh 状态与服务端耗时 |
 | `GET /api/snapshot` | 行情、指标、点位、方案、决策、回测摘要 |
 | `GET /api/chart?tf=15m` | 最近 160 根 K 线；支持 `15m`、`1H`、`4H` |
 

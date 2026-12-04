@@ -74,7 +74,12 @@ window.PlanReview = (() => {
         <p>缺失：${esc(evidence.missing.join('；'))}</p>
         <p>相关指标不折算为独立票数，不输出未经验证的上涨概率。</p>
         <p>已收盘截至（北京时间）：${['h1', 'h4', 'm15'].map(k => `${{ h1: '1H', h4: '4H', m15: '15m' }[k]} ${q.frames[k].lastClosedAt ? esc(time(q.frames[k].lastClosedAt)) : '缺失'}`).join('；')}。图表与技术细节可包含未收盘参考值。</p>
-        ${(d.scenarios || []).map(x => `<p>${esc(x.title)}：${esc(x.action)}</p>`).join('')}`;
+        ${(d.scenarios || []).map(x => `<p>${esc(x.title)}：${esc(x.action)}</p>`).join('')}
+        ${d.context ? `<p>背景数据（独立更新）：${Object.entries(d.context.feeds).map(([key, feed]) => {
+          const names = { 'okx:funding': '资金费', 'okx:oi': '未平仓量', 'okx:lsr': '账户比例', 'okx:oiHist': '持仓量历史', 'coingecko:global': '全市场', 'coingecko:btc': 'BTC 参考', 'alternative.me:fng': '情绪', 'farside:eth': 'ETF' };
+          const states = { ready: '可用', stale: '沿用旧值', loading: '后台加载中', unavailable: '不可用' };
+          return `${names[key] || esc(key)} ${states[feed.state] || esc(feed.state)}${feed.updatedAt ? `（${esc(time(feed.updatedAt))} 获取）` : ''}`;
+        }).join('；')}。获取时间不等于数据的统计时点。</p>` : ''}`;
       if ($('#researchEvidence').innerHTML !== detailHtml) $('#researchEvidence').innerHTML = detailHtml;
     }
     refresh();

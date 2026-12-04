@@ -110,5 +110,31 @@ if (typeof window !== 'undefined') window.Workspace = (() => {
       mark((passed[passed.length - 1] || ordered[0]).section);
     });
   }, { passive: true });
+  const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+  let lightFrame = 0, lit = null, point;
+  document.addEventListener('pointermove', event => {
+    if (motion.matches || !finePointer.matches) return;
+    const surface = event.target.closest('.card,.position');
+    if (lit && lit !== surface) lit.classList.remove('has-pointer');
+    lit = surface;
+    if (!surface) return;
+    point = { x: event.clientX, y: event.clientY, surface };
+    if (lightFrame) return;
+    lightFrame = requestAnimationFrame(() => {
+      lightFrame = 0;
+      if (!point || point.surface !== lit) return;
+      const rect = lit.getBoundingClientRect();
+      lit.style.setProperty('--light-x', `${point.x - rect.left}px`);
+      lit.style.setProperty('--light-y', `${point.y - rect.top}px`);
+      lit.classList.add('has-pointer');
+    });
+  }, { passive: true });
+  document.addEventListener('pointerleave', () => { if (lit) lit.classList.remove('has-pointer'); lit = null; });
+  document.addEventListener('toggle', event => {
+    const disclosure = event.target;
+    if (motion.matches || !disclosure.open || !disclosure.matches('.card__conditions,#researchMeta details,.cost-settings')) return;
+    const content = [...disclosure.children].find(element => element.tagName !== 'SUMMARY');
+    if (content) content.animate([{ opacity: 0, transform: 'translateY(-3px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 180, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  }, true);
   return { openReview, closeReview };
 })();

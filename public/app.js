@@ -17,8 +17,8 @@ const esc = (s) => String(s ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>':
 const FNG_ZH = { extreme_fear: '极度恐惧', fear: '恐惧', neutral: '中性', greed: '贪婪', extreme_greed: '极度贪婪' };
 
 let data = null;
+let latestQuote = null;
 let lastPrice = null;
-let firstPaint = true;
 let flashTimer = null;
 const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -45,38 +45,57 @@ function setText(el, val) {
   if (el && el.textContent !== String(val)) el.textContent = val;
 }
 
-/* 首屏一次：数字轻微上滚，像仪表归位。之后只闪色，不再动。 */
-function countUp(el, to, dur) {
-  const t0 = performance.now();
-  const from = to * 0.972;
-  const step = (t) => {
-    const p = Math.min(1, (t - t0) / dur);
-    const e = 1 - Math.pow(1 - p, 4);
-    el.textContent = nf(from + (to - from) * e);
-    if (p < 1) requestAnimationFrame(step);
-    else el.textContent = nf(to);
-  };
-  requestAnimationFrame(step);
-}
-
 function renderPrice(v) {
   const el = $('#px');
-  if (firstPaint) {
-    firstPaint = false;
-    if (reduceMotion) el.textContent = nf(v);
-    else countUp(el, v, 620);
-  } else {
     el.textContent = nf(v);
     if (lastPrice != null && v !== lastPrice && !reduceMotion) {
       const cls = v > lastPrice ? 'flash-up' : 'flash-down';
       el.classList.remove('flash-up', 'flash-down');
-      void el.offsetWidth; // 强制回流，让动画可重复触发
       el.classList.add(cls);
       clearTimeout(flashTimer);
       flashTimer = setTimeout(() => el.classList.remove('flash-up', 'flash-down'), 520);
     }
-  }
   lastPrice = v;
+}
+
+function applyQuote(quote, latency) {
+  const accepted = QuoteState.accept(latestQuote, quote);
+  if (!accepted) return false;
+  latestQuote = accepted;
+  renderPrice(quote.price.last);
+  setText($('#chg'), signed(quote.price.changePct) + '%');
+  $('#chg').className = 'tape__chg ' + cls(quote.price.changePct);
+  setText($('#stamp'), new Date(quote.source.quoteAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }));
+  $('#dot').className = 'dot on';
+  setText($('#feedLabel'), '报价在线');
+  if (latency !== undefined) setText($('#latency'), `${Math.round(latency)} ms`);
+  setText($('#dayHigh'), nf(quote.price.high24h));
+  setText($('#dayLow'), nf(quote.price.low24h));
+  setText($('#dayVolume'), `${nf(quote.price.volUsd24h, 1)} M`);
+  document.title = `${nf(quote.price.last)} · ETH 结构台`;
+  if (window.MarketChart) MarketChart.quote(quote);
+  return true;
+}
+
+let quoting = false;
+async function pollQuote() {
+  if (quoting || document.hidden) return;
+  quoting = true;
+  const started = performance.now();
+  try {
+    const response = await fetch('/api/quote', { cache: 'no-store', signal: AbortSignal.timeout(6500) });
+    const quote = await response.json();
+    if (!applyQuote(quote, performance.now() - started)) throw new Error('报价时间或内容无效');
+    // Live prices update monitoring, never mutate the frozen research snapshot or its confirmation.
+    if (data && data.review.quality.ready && Date.now() - data.source.quoteAt <= 30000) {
+      const liveData = { ...data, price: quote.price };
+      renderPosition(liveData); renderAlerts(liveData);
+      checkAlerts(liveData); checkPriceAlerts(liveData);
+    }
+  } catch {
+    setText($('#feedLabel'), '报价重连中');
+    $('#dot').className = 'dot off';
+  } finally { quoting = false; }
 }
 
 /* ────────────────────────── 轮询 ────────────────────────── */
@@ -87,7 +106,7 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    const res = await fetch('/api/snapshot', { cache: 'no-store' });
+    const res = await fetch('/api/snapshot', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
     const d = await res.json();
     if (!d.ok) {
       banner(d.errors || ['上游不可用'], true);
@@ -134,11 +153,8 @@ function setStale(on) {
 }
 
 function live(on, ts, msg) {
-  const dot = $('#dot');
-  dot.className = 'dot ' + (on ? 'on' : 'off');
-  $('#stamp').textContent = on
-    ? new Date(ts).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
-    : msg || '连接中断';
+  setText($('#structureStamp'), on && ts ? new Date(ts).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : msg || '连接中断');
+  $('#structureStatus').classList.toggle('is-pending', !on);
 }
 
 let bannerMsg = '';
@@ -165,6 +181,7 @@ const MINI_WAIT = '227,166,60';
 const MINI_INK = '242,244,247';
 
 function drawMini() {
+  if (window.MarketChart && MarketChart.render(data)) return;
   const cv = $('#mini');
   if (!cv || !data) return;
   const rect = cv.getBoundingClientRect();
@@ -262,24 +279,22 @@ function drawMini() {
 /* ────────────────────────── 总渲染 ────────────────────────── */
 function render(d) {
   const p = d.price;
-  renderPrice(p.last);
-  $('#chg').textContent = signed(p.changePct) + '%';
-  $('#chg').className = 'tape__chg ' + cls(p.changePct);
+  applyQuote({ ok: true, source: d.source, price: p });
   const fngLabel = d.market.fng
     ? `${d.market.fng.value} · ${FNG_ZH[String(d.market.fng.label).toLowerCase().replace(/\s+/g, '_')] || d.market.fng.label}`
     : '—';
   $('#fng').textContent = fngLabel;
-  document.title = `${nf(p.last)} · ETH 结构台`;
 
   renderVerdict(d);
   drawMini();
-  renderPosition(d);
+  const monitorData = latestQuote && QuoteState.accept(null, latestQuote) ? { ...d, price: latestQuote.price } : d;
+  renderPosition(monitorData);
   renderPlans(d);
   renderValidation(d);
-  renderAlerts(d);
+  renderAlerts(monitorData);
   if (d.review && d.review.quality.ready && Date.now() - d.source.quoteAt <= 30000) {
-    checkAlerts(d);
-    checkPriceAlerts(d);
+    checkAlerts(monitorData);
+    checkPriceAlerts(monitorData);
   }
   renderReasons(d);
   drawSpark();
@@ -1603,10 +1618,10 @@ $('#updown').addEventListener('click', () => {
 
 $('#refresh').addEventListener('change', (e) => {
   startPolling(Number(e.target.value));
-  poll();
+  pollQuote();
 });
 
-$('#staleRetry').addEventListener('click', () => poll());
+$('#staleRetry').addEventListener('click', () => { poll(); pollQuote(); });
 
 const detail = $('#detail');
 detail.addEventListener('toggle', () => {
@@ -1641,18 +1656,19 @@ window.addEventListener('resize', () => {
   }, 140);
 });
 
-const POLL_KEY = 'ethPollMs';
+const POLL_KEY = 'ethQuotePollMsV1';
 
 function startPolling(ms) {
   if (pollTimer) clearInterval(pollTimer);
-  pollMs = ms;
-  localStorage.setItem(POLL_KEY, String(ms));
+  pollMs = [1000, 3000, 5000].includes(ms) ? ms : 1000;
+  localStorage.setItem(POLL_KEY, String(pollMs));
   const sel = $('#refresh');
-  if (sel) sel.value = String(ms);
-  pollTimer = setInterval(poll, ms);
+  if (sel) sel.value = String(pollMs);
+  setText($('#pollLabel'), `${pollMs / 1000} 秒报价`);
+  pollTimer = setInterval(pollQuote, pollMs);
 }
 
-let pollMs = Number(localStorage.getItem(POLL_KEY)) || 5000;
+let pollMs = Number(localStorage.getItem(POLL_KEY)) || 1000;
 let pollTimer = null;
 
 /* 首屏骨架：第一次成功拉取之前，别让卡片区空着 */
@@ -1689,8 +1705,16 @@ showSkeleton();
 renderPosValidation();
 applyUpdown();
 poll();
+pollQuote();
 startPolling(pollMs);
+setInterval(() => { if (!document.hidden) poll(); }, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pollQuote(); } });
 setInterval(() => {
+  if (latestQuote) {
+    const age = Math.max(0, Math.floor((Date.now() - latestQuote.source.quoteAt) / 1000));
+    setText($('#quoteAge'), age <= 1 ? '刚刚' : `${age} 秒前`);
+    if (age > 5) { setText($('#feedLabel'), age > 30 ? '报价已过期' : '等待新报价'); $('#dot').className = 'dot off'; }
+  }
   if (lastOkAt && Date.now() - lastOkAt > 30000) {
     setStale(true);
     live(false, null, '报价过期');

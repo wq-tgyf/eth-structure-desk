@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const ta = require('./lib/ta');
 const reviewEngine = require('./lib/market-review');
+const { createBackgroundFeed } = require('./lib/background-feed');
 
 const PORT = Number(process.env.PORT || 8770);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -27,7 +28,7 @@ function readValidation() {
 const cache = new Map();
 const inflight = new Map(); // 同一 URL 的并发请求合并，避免 1s 轮询把上游打爆
 
-async function get(url, ttl, asText = false) {
+async function get(url, ttl, asText = false, options = {}) {
   const now = Date.now();
   const hit = cache.get(url);
   if (hit) {
@@ -42,14 +43,15 @@ async function get(url, ttl, asText = false) {
 
   const task = (async () => {
     let lastErr = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const attempts = options.attempts || 2;
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const res = await fetch(url, {
           headers: {
             accept: '*/*',
             'user-agent': 'Mozilla/5.0 (compatible; eth-structure-desk/1.0)',
           },
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(options.timeout || 15000),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const v = asText ? await res.text() : await res.json();
@@ -57,7 +59,7 @@ async function get(url, ttl, asText = false) {
         return v;
       } catch (err) {
         lastErr = new Error(`${err.message} · ${short(url)}`);
-        if (attempt === 0) await new Promise((r) => setTimeout(r, 400));
+        if (attempt + 1 < attempts) await new Promise((r) => setTimeout(r, 400));
       }
     }
     cache.set(url, { t: Date.now(), err: lastErr });
@@ -74,14 +76,14 @@ async function get(url, ttl, asText = false) {
 
 const short = (u) => u.replace(/^https?:\/\/[^/]+/, '').slice(0, 48);
 
-async function okx(url, ttl) {
-  const r = await get(OKX + url, ttl);
+async function okx(url, ttl, options) {
+  const r = await get(OKX + url, ttl, false, options);
   if (!r || r.code !== '0' || !Array.isArray(r.data)) throw new Error(`OKX code ${r && r.code}`);
   return r.data;
 }
 
 const api = {
-  spot: () => okx('/market/ticker?instId=ETH-USDT', 900),
+  spot: () => okx('/market/ticker?instId=ETH-USDT', 900, { timeout: 4500, attempts: 1 }),
   candles: (bar, limit) => okx(`/market/candles?instId=ETH-USDT&bar=${bar}&limit=${limit}`, 15000),
   funding: () => okx('/public/funding-rate?instId=ETH-USDT-SWAP', 20000),
   oi: () => okx('/public/open-interest?instType=SWAP&instId=ETH-USDT-SWAP', 20000),
@@ -106,6 +108,33 @@ const api = {
     return get('https://r.jina.ai/https://farside.co.uk/eth/', 25 * 60 * 1000, true);
   },
 };
+
+const contextFeed = createBackgroundFeed({
+  'okx:funding': { load: api.funding, ttl: 20000 },
+  'okx:oi': { load: api.oi, ttl: 20000 },
+  'okx:lsr': { load: api.lsr, ttl: 60000 },
+  'okx:oiHist': { load: api.oiHist, ttl: 60000 },
+  'coingecko:global': { load: api.global, ttl: 45000 },
+  'coingecko:btc': { load: api.btc, ttl: 30000 },
+  'alternative.me:fng': { load: api.fng, ttl: 60000 },
+  'farside:eth': { load: api.farside, ttl: 25 * 60000 },
+});
+
+function tickerPrice(s) {
+  const last = +s.last, open = +s.open24h;
+  return { last: round(last, 2), changePct: open > 0 ? round((last / open - 1) * 100, 2) : null,
+    open24h: round(open, 2), high24h: round(+s.high24h, 2), low24h: round(+s.low24h, 2), volUsd24h: round(+s.volCcy24h / 1e6, 1) };
+}
+async function buildQuote() {
+  const started = Date.now(), errors = [];
+  const rows = await settle(errors, 'okx:spot', api.spot);
+  const s = rows && rows[0];
+  if (!s || !Number.isFinite(+s.last) || !(+s.last > 0)) return { ok: false, errors: [...errors, '报价不可用'], ts: Date.now() };
+  const quoteAt = Number(s.ts) || null, now = Date.now();
+  return { ok: true, ts: now, source: { exchange: 'OKX', instrument: 'ETH-USDT', quoteAt, fetchedAt: now },
+    fresh: quoteAt !== null && now - quoteAt <= 30000 && now - quoteAt >= -5000,
+    serverMs: now - started, price: tickerPrice(s) };
+}
 
 /* ------------------------------------------------------------------ *
  * 数据整形
@@ -394,22 +423,18 @@ function leverageState(pricePct, oiPct) {
  * ------------------------------------------------------------------ */
 async function buildSnapshot() {
   const errors = [];
-
-  const [tick, fund, oi, lsr, h1, h4, d1, m15, global, btc, fng, ethHtml, oiHistory] = await Promise.all([
+  contextFeed.warm();
+  const [tick, h1, h4, d1, m15] = await Promise.all([
     settle(errors, 'okx:spot', api.spot),
-    settle(errors, 'okx:funding', api.funding),
-    settle(errors, 'okx:oi', api.oi),
-    settle(errors, 'okx:lsr', api.lsr),
     settle(errors, 'okx:1H', () => api.candles('1H', 300)),
     settle(errors, 'okx:4H', () => api.candles('4H', 300)),
     settle(errors, 'okx:1D', () => api.candles('1D', 300)),
     settle(errors, 'okx:15m', () => api.candles('15m', 200)),
-    settle(errors, 'coingecko:global', api.global),
-    settle(errors, 'coingecko:btc', api.btc),
-    settle(errors, 'alternative.me:fng', api.fng),
-    settle(errors, 'farside:eth', api.farside),
-    settle(errors, 'okx:oiHist', api.oiHist),
   ]);
+  const context = contextFeed.read();
+  errors.push(...context.errors);
+  const { 'okx:funding': fund, 'okx:oi': oi, 'okx:lsr': lsr, 'coingecko:global': global,
+    'coingecko:btc': btc, 'alternative.me:fng': fng, 'farside:eth': ethHtml, 'okx:oiHist': oiHistory } = context.values;
 
   if (!Array.isArray(tick) || !tick[0] || !(+tick[0].last > 0) || !Number.isFinite(+tick[0].last)) {
     if (tick) errors.push('okx:spot:invalid');
@@ -479,7 +504,7 @@ async function buildSnapshot() {
   const fundingRate = f ? +f.fundingRate : null;
   const o = oi && oi[0];
   const lsrLast = lsr && lsr.length ? +lsr[0][1] : null;
-  const g = global && global.data;
+  const g = global && global.data && global.data.market_cap_percentage && global.data.total_market_cap ? global.data : null;
   const btcPx = btc && btc.bitcoin;
   const fgNow = fng && fng.data && fng.data[0];
   const fgPrev = fng && fng.data && fng.data[1];
@@ -587,6 +612,7 @@ async function buildSnapshot() {
     ts: now,
     source: { exchange: 'OKX', instrument: 'ETH-USDT', quoteAt: Number(s.ts) || null, fetchedAt: now },
     review,
+    context: { feeds: context.feeds },
     errors,
     price: {
       last: round(px, 2),
@@ -680,6 +706,11 @@ function serveStatic(res, urlPath) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
+    if (url.pathname === '/api/quote') {
+      const quote = await buildQuote();
+      sendJson(res, quote.ok ? 200 : 502, quote);
+      return;
+    }
     if (url.pathname === '/api/snapshot') {
       const snap = await buildSnapshot();
       sendJson(res, snap.ok ? 200 : 502, snap);
@@ -707,4 +738,4 @@ if (require.main === module) {
     console.log(`ETH 结构台 → http://${HOST}:${PORT}`);
   });
 }
-module.exports = { buildSnapshot, buildPlans, leverageState };
+module.exports = { buildSnapshot, buildQuote, buildPlans, leverageState };

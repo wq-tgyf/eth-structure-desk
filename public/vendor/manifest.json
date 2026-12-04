@@ -1,0 +1,44 @@
+{
+  "components": [
+    {
+      "name": "lightweight-charts",
+      "version": "5.3.0",
+      "source": "https://www.npmjs.com/package/lightweight-charts/v/5.3.0",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "lucide-static",
+      "version": "1.87.0",
+      "source": "https://www.npmjs.com/package/lucide-static/v/1.87.0",
+      "license": "ISC",
+      "modification": "11 icons selected into a same-origin SVG symbol sprite"
+    }
+  ],
+  "files": [
+    {
+      "file": "lightweight-charts-5.3.0.js",
+      "sha256": "338a625ece52c5b85fb026e222dad5d0f365f745060afbfae96bda91636142e9",
+      "bytes": 198600
+    },
+    {
+      "file": "lightweight-charts-LICENSE.txt",
+      "sha256": "70c9d5382506dd184465425c08a99ad9bd6d9ac1313c252968ba0b585e5ef823",
+      "bytes": 11347
+    },
+    {
+      "file": "lightweight-charts-NOTICE.txt",
+      "sha256": "f76c6afab94884448f0426e30d6e9d555ca7247894cd3484e477d2f87513036e",
+      "bytes": 101
+    },
+    {
+      "file": "lucide.svg",
+      "sha256": "110c6de47aa93a4572dff9937797204d7d43d5add9d71282392597de33be36fb",
+      "bytes": 2314
+    },
+    {
+      "file": "lucide-LICENSE.txt",
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+      "bytes": 3208
+    }
+  ]
+}
