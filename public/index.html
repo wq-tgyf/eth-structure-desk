@@ -3,35 +3,50 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0a0e13" />
+  <meta name="theme-color" content="#101114" />
   <title>ETH 结构台 · 研究与风险复核</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0e13'/%3E%3Cpath d='M16 6l7.5 10L16 26l-7.5-10z' fill='%23d8a341'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/workspace.css" />
 </head>
 <body>
   <a class="skip-link" href="#main">跳到当前判断</a>
   <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
+  <aside class="sidebar" aria-label="工作台导航">
+    <a class="brand" href="#main" aria-label="ETH 结构台首页">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m16 2 9 14-9 5-9-5 9-14Z" fill="currentColor" opacity=".9"/><path d="m7 19 9 5 9-5-9 11-9-11Z" fill="currentColor" opacity=".5"/></svg>
+      <span>ETH 结构台<small>结构研究工作台</small></span>
+    </a>
+    <nav class="workspace-nav" aria-label="页面区域">
+      <a href="#verdict" aria-label="市场概览" aria-current="location"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>市场概览</span></a>
+      <a href="#plans" aria-label="研究预案"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 12h14M5 19h14"/><circle cx="8" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></svg><span>研究预案</span></a>
+      <a href="#position" aria-label="持仓与提醒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M5 15V9m7 6V4m7 11v-5"/></svg><span>持仓与提醒</span></a>
+      <a href="#detail" aria-label="技术细节"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 15l4-5 4 3 6-8"/></svg><span>技术细节</span></a>
+    </nav>
+    <div class="sidebar__foot"><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p><small>v0.3.0</small></div>
+  </aside>
+
+  <div class="workspace">
+
   <header class="tape">
-    <h1 class="tape__brand">ETH 结构台</h1>
+    <div class="tape__brand">ETH <span>/ USDT</span><small>现货参考报价</small></div>
     <div class="tape__quote">
       <span class="tape__px" id="px">—</span>
       <span class="tape__chg" id="chg">—</span>
       <canvas class="spark" id="spark" width="140" height="34" aria-hidden="true"></canvas>
     </div>
-    <p class="tape__meta">
-      <span id="fng">—</span>
+    <div class="tape__meta">
       <span>更新 <b id="stamp">—</b></span>
-      <button type="button" id="updown" class="updown" aria-label="涨跌配色">绿涨红跌</button>
-      <label class="refresh">刷新
-        <select id="refresh" aria-label="刷新频率">
-          <option value="1000">1 秒</option>
-          <option value="3000">3 秒</option>
-          <option value="5000" selected>5 秒</option>
-        </select>
-      </label>
       <span class="dot" id="dot" aria-hidden="true"></span>
-    </p>
+      <details class="preferences" id="preferences">
+        <summary aria-label="显示与刷新设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></summary>
+        <div class="preferences__body"><b>显示与刷新</b><span id="fng">—</span>
+          <button type="button" id="updown" class="updown" aria-label="涨跌配色">绿涨红跌</button>
+          <label class="refresh">刷新频率<select id="refresh" aria-label="刷新频率"><option value="1000">1 秒</option><option value="3000">3 秒</option><option value="5000" selected>5 秒</option></select></label>
+        </div>
+      </details>
+    </div>
   </header>
 
   <div id="stale" class="stale" role="status" hidden>
@@ -44,6 +59,7 @@
   <div id="alertbar" class="alertbar" aria-hidden="true" hidden></div>
 
   <main id="main" aria-busy="true">
+    <div class="page-heading"><div><h1>市场概览</h1><p>ETH 行情、日内结构与下一步</p></div><button type="button" class="btn" data-open-review>打开复核<span aria-hidden="true"> ↗</span></button></div>
     <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
       <div class="verdict__body">
         <p class="eyebrow" id="v-label">当前判断</p>
@@ -52,10 +68,11 @@
         <ul class="lights" id="v-lights"></ul>
       </div>
       <div class="verdict__todo">
-        <p class="eyebrow">下一步只做一件事</p>
+        <p class="eyebrow">接下来关注</p>
         <p class="todo" id="v-todo"></p>
       </div>
       <figure class="mini-wrap">
+        <figcaption><span>1 小时结构</span><span>近 44 根 K 线 · 含未收盘参考</span></figcaption>
         <canvas id="mini" role="img" aria-label="近 44 根 1 小时 K 线与关键位"></canvas>
       </figure>
     </section>
@@ -97,9 +114,9 @@
       </div>
     </section>
 
-    <section class="plans" aria-labelledby="plans-h">
+    <section class="plans" id="plans" aria-labelledby="plans-h">
       <header class="plans__head">
-        <h2 id="plans-h">研究预案</h2>
+        <div><h2 id="plans-h">研究预案</h2><p class="section-sub">比较条件，等待确认</p></div>
         <form class="sizing" autocomplete="off">
           <label>测算权益
             <input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" />
@@ -122,36 +139,13 @@
         <p class="review-hint">这些是可调整的测算假设，不是账户费率。默认不加杠杆，数量受权益限制；单笔风险不超过 1%，第一目标净盈亏比至少 2:1。止损成交可能比估算更差，数量仍需按交易所规格核对。</p>
       </details>
       <div class="cards" id="cards"></div>
-      <p class="plans__note">预案由已收盘结构位推导；15m 只确认时机，1H / 4H 决定日内结构。数量与净盈亏比计入上述成本，按入场中值测算，实际成交后须重算。硬止损是入场后的边界，不等于等待触发时的取消线。现有回测未证明统计优势，新增规则尚未独立验证；这里不提供实盘准入或自动下单。</p>
-      <details class="preflight" id="preflight">
-        <summary>交易前复核与判断记录</summary>
-        <form id="reviewForm" autocomplete="off">
-          <label>检查预案<select id="reviewPlan"><option value="">先选一份预案</option></select></label>
-          <p id="frozenPlan" class="review-hint">选择后保留当时点位与到期时间，轮询不会偷偷改变止损或目标。</p>
-          <label class="review-thesis">判断依据<textarea id="reviewThesis" rows="2" maxlength="1000" placeholder="一句话说明依据，以及什么证据会推翻它" required></textarea></label>
-          <div class="review-fields">
-            <label>当日已亏 %<input id="dayLossPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
-            <label>当周已亏 %<input id="weekLossPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
-            <label>已有持仓风险 %<input id="openRiskPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
-            <label>连续亏损笔数<input id="consecutiveLosses" type="number" min="0" step="1" placeholder="未提供" inputmode="numeric" /></label>
-          </div>
-          <p class="review-hint">账户状态需要手动填写，未提供不会当成 0。日亏 2%、周亏 5%、连续亏损 3 笔或总风险超过 1% 时暂停新增风险；这些是初始研究上限，不是已经验证的最优参数。</p>
-          <div id="reviewResult" class="review-result"></div>
-          <div class="review-actions">
-            <button type="submit" class="btn" id="saveResearch" disabled>记录待触发研究预案</button>
-            <button type="button" class="btn btn--quiet" id="saveWatch">只记录观望</button>
-            <button type="button" class="btn btn--quiet" id="exportJournal">导出判断记录</button>
-          </div>
-          <p id="reviewMessage" role="status" class="review-hint"></p>
-        </form>
-        <ol id="journal" class="journal"></ol>
-        <p class="review-hint">仅保存在当前浏览器，下面只显示最近 5 条，导出包含全部；空间不足时拒绝新增，不覆盖旧记录。不含真实成交或胜率统计，导出后自行保管，不会上传 GitHub。</p>
-      </details>
+      <div class="plans-footer"><p>仅供研究。策略优势尚未验证，不提供实盘准入或自动下单。</p><button type="button" class="text-btn" data-open-review>复核与判断记录</button></div>
+      <details class="plan-context"><summary>预案的测算与使用边界</summary><p class="plans__note">预案由已收盘结构位推导；15m 只确认时机，1H / 4H 决定日内结构。数量与净盈亏比计入上述成本，按入场中值测算，实际成交后须重算。硬止损是入场后的边界，不等于等待触发时的取消线。现有回测未证明统计优势，新增规则尚未独立验证。</p></details>
       <div class="valid" id="valid" hidden></div>
     </section>
 
     <section class="why" aria-labelledby="why-h">
-      <h2 id="why-h">为什么是这个结论</h2>
+      <h2 id="why-h">判断依据</h2>
       <ul class="reasons" id="reasons"></ul>
       <details class="glossary">
         <summary>名词解释：ADX、1R、阴包阳、共振位…</summary>
@@ -171,40 +165,61 @@
     </section>
 
     <details class="detail" id="detail">
-      <summary>技术细节：K 线 · 点位阶梯 · ETF · 指标</summary>
+      <summary>技术细节<span>K 线、点位阶梯、ETF 与指标</span></summary>
       <div class="detail__grid">
         <figure class="chartbox">
           <figcaption>
             <span>走势与关键位<em id="chart-note"></em></span>
             <span class="tfswitch" role="group" aria-label="切换图表周期">
-              <button type="button" class="tfbtn" data-tf="15m">15分</button>
-              <button type="button" class="tfbtn tfbtn--on" data-tf="1H">1小时</button>
-              <button type="button" class="tfbtn" data-tf="4H">4小时</button>
+              <button type="button" class="tfbtn" data-tf="15m" aria-pressed="false">15分</button>
+              <button type="button" class="tfbtn tfbtn--on" data-tf="1H" aria-pressed="true">1小时</button>
+              <button type="button" class="tfbtn" data-tf="4H" aria-pressed="false">4小时</button>
             </span>
           </figcaption>
           <canvas id="chart" role="img" aria-label="ETH 走势与关键点位"></canvas>
         </figure>
-        <div class="ladderbox">
-          <h3>点位阶梯</h3>
-          <div id="ladder" class="ladder"></div>
-        </div>
-        <div class="etfbox">
-          <h3>ETF 净流向<em id="etf-sum"></em></h3>
-          <div id="etf" class="etf"></div>
-        </div>
-        <div class="tfsbox">
-          <h3>多周期指标</h3>
-          <table class="tf" id="tf"></table>
-        </div>
-        <div class="statesbox">
-          <h3>状态矩阵</h3>
-          <div id="states" class="states"></div>
-        </div>
+        <div class="ladderbox"><h3>点位阶梯</h3><div id="ladder" class="ladder"></div></div>
+        <div class="etfbox"><h3>ETF 净流向<em id="etf-sum"></em></h3><div id="etf" class="etf"></div></div>
+        <div class="tfsbox"><h3>多周期指标</h3><table class="tf" id="tf"></table></div>
+        <div class="statesbox"><h3>状态矩阵</h3><div id="states" class="states"></div></div>
       </div>
     </details>
+    <footer class="workspace-footer"><span>ETH 结构台</span><span>判断记录保存在此浏览器 · v0.3.0</span></footer>
   </main>
+  </div>
+
+  <dialog class="preflight" id="preflight" aria-labelledby="review-title">
+    <header class="sheet-head"><div><p class="eyebrow">研究工作流</p><h2 id="review-title" tabindex="-1">复核与判断记录</h2></div><button type="button" class="icon-btn" id="closeReview" aria-label="关闭复核">×</button></header>
+    <div class="sheet-body">
+      <p class="sheet-intro">保留此刻的依据与点位，先检查风险，再记录判断。</p>
+        <form id="reviewForm" autocomplete="off">
+          <label>检查预案<select id="reviewPlan"><option value="">先选一份预案</option></select></label>
+          <p id="frozenPlan" class="review-hint">选择后保留当时点位与到期时间，轮询不会偷偷改变止损或目标。</p>
+          <label class="review-thesis">判断依据<textarea id="reviewThesis" rows="2" maxlength="1000" placeholder="一句话说明依据，以及什么证据会推翻它" required></textarea></label>
+          <div class="review-fields">
+            <label>当日已亏 %<input id="dayLossPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
+            <label>当周已亏 %<input id="weekLossPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
+            <label>已有持仓风险 %<input id="openRiskPct" type="number" min="0" max="100" step="0.1" placeholder="未提供" inputmode="decimal" /></label>
+            <label>连续亏损笔数<input id="consecutiveLosses" type="number" min="0" step="1" placeholder="未提供" inputmode="numeric" /></label>
+          </div>
+          <p class="review-hint">账户状态需要手动填写，未提供不会当成 0。日亏 2%、周亏 5%、连续亏损 3 笔或总风险超过 1% 时暂停新增风险；这些是初始研究上限，不是已经验证的最优参数。</p>
+          <div id="reviewResult" class="review-result"></div>
+          <div class="review-actions">
+            <button type="submit" class="btn" id="saveResearch" disabled>记录待触发研究预案</button>
+            <button type="button" class="btn btn--quiet" id="saveWatch">只记录观望</button>
+            <button type="button" class="btn btn--quiet" id="exportJournal">导出判断记录</button>
+          </div>
+          <p id="reviewMessage" role="status" class="review-hint"></p>
+        </form>
+        <div class="journal-heading"><h3>最近的判断</h3><span>当前浏览器</span></div>
+        <p id="journalEmpty" class="review-hint">还没有判断记录。写下依据后，可先记录一条观望。</p>
+        <ol id="journal" class="journal"></ol>
+        <p class="review-hint">仅保存在当前浏览器，下面只显示最近 5 条，导出包含全部；空间不足时拒绝新增，不覆盖旧记录。不含真实成交或胜率统计，导出后自行保管，不会上传 GitHub。</p>
+    </div>
+  </dialog>
 
   <script src="/risk.js"></script>
+  <script src="/workspace.js"></script>
   <script src="/review-ui.js"></script>
   <script src="/app.js"></script>
 </body>

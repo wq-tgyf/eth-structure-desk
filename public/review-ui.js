@@ -45,7 +45,7 @@ window.PlanReview = (() => {
   function open(plan) {
     inspection = JSON.parse(JSON.stringify({ ...plan, selectedAt: Date.now(), quoteAt: snapshot && snapshot.source.quoteAt }));
     $('#reviewPlan').value = plan.id;
-    $('#preflight').open = true;
+    Workspace.openReview();
     $('#frozenPlan').textContent = `预案 ${plan.id} · ${plan.side === 'long' ? '做多' : '做空'} · 参考入场 ${n(plan.entry)} · 硬止损 ${n(plan.stop)} · 目标 ${plan.targets.map(n).join(' / ')} · 到期 ${time(plan.validUntil)}（北京时间）。仅记录待触发研究，不自动填成真实持仓。`;
     refresh();
   }
@@ -62,7 +62,7 @@ window.PlanReview = (() => {
     if (review) {
       const q = review.quality;
       const evidence = review.evidence;
-      if (!$('#researchQuote')) $('#researchMeta').innerHTML = `<p><b id="researchRegime"></b> · <span id="researchBasis"></span> · <span id="researchQuote"></span></p><p id="researchQuality"></p><details><summary>多空证据、反向证据与缺失数据</summary><div id="researchEvidence"></div></details>`;
+      if (!$('#researchQuote')) $('#researchMeta').innerHTML = `<div class="research-meta__summary"><p><b id="researchRegime"></b><span id="researchBasis"></span></p><p id="researchQuote"></p></div><p id="researchQuality"></p><details><summary>查看多空证据与数据完整性</summary><div id="researchEvidence"></div></details>`;
       const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
       text('#researchRegime', review.regime.label);
       text('#researchBasis', review.regime.basis);
@@ -83,6 +83,7 @@ window.PlanReview = (() => {
     const html = entries.slice(-5).reverse().map(e => `<li><p><b>${e.state === 'watch' ? '观望' : `研究预案 ${esc(e.plan.id)}`}</b> · ${esc(time(e.createdAt))}</p>
       <p>${esc(e.thesis)}</p><p>${e.plan ? `入场 ${n(e.plan.entry)} / 止损 ${n(e.plan.stop)} / 目标 ${e.plan.targets.map(n).join(' / ')}；` : ''}有效至 ${esc(time(e.expiresAt))}。${Date.now() >= e.expiresAt ? '已到期，待复盘' : '未评定结果'}；不代表成交。</p></li>`).join('');
     if ($('#journal').innerHTML !== html) $('#journal').innerHTML = html;
+    $('#journalEmpty').hidden = entries.length > 0;
   }
   function append(entry) {
     if (storageError) throw new Error(storageError);
@@ -96,7 +97,7 @@ window.PlanReview = (() => {
     adapter = a;
     $('#reviewPlan').addEventListener('change', e => {
       const p = plans.find(x => x.id === e.target.value);
-      if (p) open(p); else { inspection = null; refresh(); }
+      if (p) open(p); else { inspection = null; $('#frozenPlan').textContent = '选择后保留当时点位与到期时间，轮询不会偷偷改变止损或目标。'; refresh(); }
     });
     for (const id of ['reviewThesis', 'dayLossPct', 'weekLossPct', 'openRiskPct', 'consecutiveLosses']) $(`#${id}`).addEventListener('input', refresh);
     for (const id of ['feePct', 'slippagePct', 'fundingPct']) $(`#${id}`).addEventListener('input', () => { adapter.recalculate(); refresh(); });

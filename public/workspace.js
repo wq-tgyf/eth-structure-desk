@@ -1,0 +1,114 @@
+'use strict';
+
+// Exact critically damped spring step. Retargeting retains both value and velocity.
+function springStep(value, velocity, target, seconds, omega = 24) {
+  const offset = value - target;
+  const c = velocity + omega * offset;
+  const decay = Math.exp(-omega * seconds);
+  return {
+    value: target + (offset + c * seconds) * decay,
+    velocity: (velocity - omega * c * seconds) * decay,
+  };
+}
+
+if (typeof module === 'object' && module.exports) module.exports = { springStep };
+if (typeof window !== 'undefined') window.Workspace = (() => {
+  const dialog = document.querySelector('#preflight');
+  const title = document.querySelector('#review-title');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const phone = matchMedia('(max-width: 760px)');
+  let value = 0, velocity = 0, target = 0, frame = 0, last = 0, returnFocus = null;
+
+  function paint() {
+    const progress = Math.max(0, Math.min(1, value));
+    const distance = (1 - progress) * (phone.matches ? 54 : 40);
+    dialog.style.transform = phone.matches ? `translateY(${distance}px)` : `translateX(${distance}px)`;
+    dialog.style.opacity = String(progress);
+    dialog.style.setProperty('--sheet-scrim', String(progress));
+  }
+  function finish() {
+    value = target; velocity = 0; frame = 0; last = 0; paint();
+    if (!target && dialog.open) {
+      dialog.close();
+      document.body.classList.remove('has-sheet');
+      if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+    }
+  }
+  function tick(now) {
+    const dt = last ? Math.min((now - last) / 1000, .064) : 1 / 60;
+    last = now;
+    ({ value, velocity } = springStep(value, velocity, target, dt));
+    paint();
+    if (Math.abs(value - target) < .001 && Math.abs(velocity) < .02) finish();
+    else frame = requestAnimationFrame(tick);
+  }
+  function move(to) {
+    target = to;
+    if (motion.matches) { cancelAnimationFrame(frame); finish(); return; }
+    if (!frame) { last = 0; frame = requestAnimationFrame(tick); }
+  }
+  function openReview() {
+    if (dialog.open && target === 1) return;
+    if (!dialog.open) {
+      returnFocus = document.activeElement;
+      value = 0; velocity = 0; paint();
+      dialog.showModal();
+      document.body.classList.add('has-sheet');
+      document.querySelector('.sheet-body').scrollTop = 0;
+      title.focus({ preventScroll: true });
+    }
+    move(1);
+  }
+  function closeReview() { if (dialog.open) move(0); }
+  document.querySelectorAll('[data-open-review]').forEach(button => button.addEventListener('click', openReview));
+  document.querySelector('#closeReview').addEventListener('click', closeReview);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeReview(); });
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const controls = [...dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')]
+      .filter(element => element.getClientRects().length > 0);
+    const first = controls[0], lastControl = controls[controls.length - 1];
+    if (!first) return;
+    if (event.shiftKey && (document.activeElement === first || !controls.includes(document.activeElement))) {
+      event.preventDefault(); lastControl.focus();
+    } else if (!event.shiftKey && (document.activeElement === lastControl || !controls.includes(document.activeElement))) {
+      event.preventDefault(); first.focus();
+    }
+  });
+  dialog.addEventListener('close', () => document.body.classList.remove('has-sheet'));
+  motion.addEventListener('change', () => { if (dialog.open) move(target); });
+  phone.addEventListener('change', () => { if (dialog.open) paint(); });
+
+  const preferences = document.querySelector('#preferences');
+  document.addEventListener('pointerdown', event => { if (!preferences.contains(event.target)) preferences.open = false; });
+  preferences.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { preferences.open = false; preferences.querySelector('summary').focus(); }
+  });
+
+  const links = [...document.querySelectorAll('.workspace-nav a')];
+  const sections = links.map(link => document.querySelector(link.hash));
+  function mark(section) {
+    links.forEach(link => {
+      if (link.hash === `#${section.id}`) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+  }
+  links.forEach(link => link.addEventListener('click', () => {
+    const section = document.querySelector(link.hash);
+    if (section.tagName === 'DETAILS') section.open = true;
+    mark(section);
+  }));
+  // Re-read DOM positions: holding a position intentionally reorders the sections.
+  let navFrame = 0;
+  window.addEventListener('scroll', () => {
+    if (navFrame) return;
+    navFrame = requestAnimationFrame(() => {
+      navFrame = 0;
+      const edge = document.querySelector('.tape').getBoundingClientRect().bottom + 100;
+      const ordered = sections.map(section => ({ section, top: section.getBoundingClientRect().top })).sort((a,b) => a.top - b.top);
+      const passed = ordered.filter(item => item.top <= edge);
+      mark((passed[passed.length - 1] || ordered[0]).section);
+    });
+  }, { passive: true });
+  return { openReview, closeReview };
+})();

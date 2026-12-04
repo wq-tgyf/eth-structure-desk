@@ -398,7 +398,8 @@ function renderPlans(d) {
       tgText,
       rrText: `${nf(math.netRR, 2)} : 1${math.valid && !math.meetsRR ? ' · 未达 2:1' : ''}`,
       sizeInner,
-      noteHtml: `确认：<span>${p.confirmation && p.confirmation.met ? '研究条件满足，未获实盘准入' : '尚待已收盘条件确认'}</span><br />触发：<span>${esc(p.trigger)}</span><br />作废：<span>${esc(p.invalidate)}</span>${p.targetBasis === 'projection' ? '<br />目标为 R 倍数投影，尚无结构位依据' : ''}`,
+      confirmationText: p.confirmation && p.confirmation.met ? '研究条件满足，未获实盘准入' : '等待已收盘条件确认',
+      noteHtml: `触发：<span>${esc(p.trigger)}</span><br />作废：<span>${esc(p.invalidate)}</span>${p.targetBasis === 'projection' ? '<br />目标为 R 倍数投影，尚无结构位依据' : ''}`,
       takeLabel: `检查预案 ${id}`,
       canTake: true,
     };
@@ -434,7 +435,8 @@ function cardHtml(v) {
           <div class="row"><dt>净盈亏比</dt><dd data-f="rr">${v.rrText}</dd></div>
         </dl>
         <div class="card__size" data-f="size">${v.sizeInner}</div>
-        <p class="card__note" data-f="note">${v.noteHtml}</p>
+        <p class="card__confirmation" data-f="confirmation">${v.confirmationText}</p>
+        <details class="card__conditions"><summary>触发与作废条件</summary><p class="card__note" data-f="note">${v.noteHtml}</p></details>
         <button type="button" class="card__take" data-i="${v.i}"${v.canTake ? '' : ' disabled'}>${v.takeLabel}</button>
       </article>`;
 }
@@ -455,6 +457,7 @@ function updateCard(el, v) {
   setHtmlIf(el.querySelector('[data-f="targets"]'), v.tgText);
   setTextIf(el.querySelector('[data-f="rr"]'), v.rrText);
   setHtmlIf(el.querySelector('[data-f="size"]'), v.sizeInner);
+  setTextIf(el.querySelector('[data-f="confirmation"]'), v.confirmationText);
   setHtmlIf(el.querySelector('[data-f="note"]'), v.noteHtml);
   const take = el.querySelector('.card__take');
   if (take) {
@@ -559,7 +562,6 @@ function adoptPlan(i) {
   const plan = currentPlans[i];
   if (!plan) return;
   PlanReview.open(plan);
-  $('#preflight').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
 }
 
 $('#cards').addEventListener('click', (e) => {
@@ -1234,7 +1236,11 @@ let chartBars = null;
 
 async function loadChart(tf) {
   chartTf = tf;
-  document.querySelectorAll('.tfbtn').forEach((b) => b.classList.toggle('tfbtn--on', b.dataset.tf === tf));
+  document.querySelectorAll('.tfbtn').forEach((b) => {
+    const active = b.dataset.tf === tf;
+    b.classList.toggle('tfbtn--on', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
   if (tf === '1H' && data) {
     chartBars = data.ohlc1h;
     drawChart();

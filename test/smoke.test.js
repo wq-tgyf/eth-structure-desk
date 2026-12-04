@@ -46,6 +46,8 @@ test('local HTTP serves the dashboard and health without exposing project files'
       ['/styles.css', /text\/css/, ':root'],
       ['/risk.js', /javascript/, 'TradeRisk'],
       ['/review-ui.js', /javascript/, 'PlanReview'],
+      ['/workspace.js', /javascript/, 'springStep'],
+      ['/workspace.css', /text\/css/, '.sidebar'],
     ]) {
       const response = await fetch(base + url, { signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 200, url);

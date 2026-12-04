@@ -4,6 +4,10 @@
 
 当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04。
 
+## v0.3.0：工作台界面重设计
+
+采用 Apple 交互原则重排为石墨色工作台：桌面侧栏、手机底部导航、判断与结构图并排、可展开条件的预案卡片，以及独立的风险复核面板。保留现有成本与风控规则，未接入自动交易。设计取舍、文件入口和验收方式见 [UI_REDESIGN.md](docs/UI_REDESIGN.md)。
+
 ## v0.2.0：从提示词中落地交易纪律
 
 已加入已收盘确认、日内周期分工、成本 / 净 RR、账户风险复核和浏览器判断记录。面板始终保持研究 / 模拟状态，不再因实时触价显示“可以追多 / 做空”。完整筛选结果、公式与未实现部分见 [TRADING_DISCIPLINE.md](docs/TRADING_DISCIPLINE.md)。
@@ -59,6 +63,7 @@ node --use-env-proxy server.js
 | `lib/market-review.js` | 已收盘、时效、日内方向、逐项确认与研究状态 |
 | `public/risk.js` | 服务端与浏览器共用的成本 / 数量 / 风险审查 |
 | `public/review-ui.js` | 交易前复核、冻结预案、浏览器判断记录与导出 |
+| `public/workspace.js` / `public/workspace.css` | 工作台布局、导航、原生复核面板与临界阻尼弹簧 |
 | `public/` | 页面、样式、渲染、持仓与提醒 |
 | `tools/backtest.js` | 历史 K 线回测工具 |
 | `data/*.json` | 已有回测结果快照 |
