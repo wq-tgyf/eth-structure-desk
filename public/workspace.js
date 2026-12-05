@@ -11,7 +11,13 @@ function springStep(value, velocity, target, seconds, omega = 24) {
   };
 }
 
-if (typeof module === 'object' && module.exports) module.exports = { springStep };
+// 主题解析保持纯函数，便于离线测试；非法值一律回落到 auto。
+function resolveTheme(mode, systemLight) {
+  const selected = ['auto', 'dark', 'light'].includes(mode) ? mode : 'auto';
+  return selected === 'auto' ? (systemLight ? 'light' : 'dark') : selected;
+}
+
+if (typeof module === 'object' && module.exports) module.exports = { springStep, resolveTheme };
 if (typeof window !== 'undefined') window.Workspace = (() => {
   const dialog = document.querySelector('#preflight');
   const title = document.querySelector('#review-title');
@@ -80,6 +86,34 @@ if (typeof window !== 'undefined') window.Workspace = (() => {
   phone.addEventListener('change', () => { if (dialog.open) paint(); });
 
   const preferences = document.querySelector('#preferences');
+
+  // 外观：自动跟随系统 / 深色 / 浅色。首帧由 index.html 内联脚本预设，这里只接管交互。
+  const themeModes = ['auto', 'dark', 'light'];
+  const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+  const systemLight = matchMedia('(prefers-color-scheme: light)');
+  let themeMode = 'auto';
+  try {
+    const saved = localStorage.getItem('ethThemeMode');
+    if (themeModes.includes(saved)) themeMode = saved;
+  } catch { /* 隐私模式下不持久化，仍可在本次会话切换 */ }
+  function applyTheme(mode, persist = false) {
+    if (!themeModes.includes(mode)) mode = 'auto';
+    themeMode = mode;
+    const resolved = resolveTheme(mode, systemLight.matches);
+    document.documentElement.dataset.theme = resolved;
+    const scheme = document.querySelector('meta[name="color-scheme"]');
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (scheme) scheme.content = resolved;
+    if (themeColor) themeColor.content = resolved === 'light' ? '#f4f4f6' : '#131315';
+    themeButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.themeChoice === mode)));
+    if (persist) {
+      try { localStorage.setItem('ethThemeMode', mode); } catch { /* ignore */ }
+    }
+  }
+  themeButtons.forEach(button => button.addEventListener('click', () => applyTheme(button.dataset.themeChoice, true)));
+  systemLight.addEventListener('change', () => { if (themeMode === 'auto') applyTheme('auto'); });
+  applyTheme(themeMode);
+
   document.addEventListener('pointerdown', event => { if (!preferences.contains(event.target)) preferences.open = false; });
   preferences.addEventListener('keydown', event => {
     if (event.key === 'Escape') { preferences.open = false; preferences.querySelector('summary').focus(); }

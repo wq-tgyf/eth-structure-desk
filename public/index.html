@@ -3,9 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#101114" />
+  <meta name="theme-color" content="#131315" />
+  <meta name="color-scheme" content="dark" />
+  <script>
+    /* 在首帧前确定主题，避免深色闪白；未手动选择时跟随系统。 */
+    try {
+      var ethThemeMode = localStorage.getItem('ethThemeMode') || 'auto';
+      var ethSystemLight = matchMedia('(prefers-color-scheme: light)').matches;
+      var ethTheme = ethThemeMode === 'light' || ethThemeMode === 'dark'
+        ? ethThemeMode : (ethSystemLight ? 'light' : 'dark');
+      document.documentElement.dataset.theme = ethTheme;
+      document.querySelector('meta[name="color-scheme"]').setAttribute('content', ethTheme);
+      document.querySelector('meta[name="theme-color"]').setAttribute('content', ethTheme === 'light' ? '#f5f5f7' : '#131315');
+    } catch (error) { document.documentElement.dataset.theme = 'dark'; }
+  </script>
   <title>ETH 结构台 · 研究与风险复核</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0e13'/%3E%3Cpath d='M16 6l7.5 10L16 26l-7.5-10z' fill='%23d8a341'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c1c1f'/%3E%3Cpath d='M16 6l7.5 10L16 26l-7.5-10z' fill='%23e8b86d'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/workspace.css" />
 </head>
@@ -15,16 +28,23 @@
 
   <aside class="sidebar" aria-label="工作台导航">
     <a class="brand" href="#main" aria-label="ETH 结构台首页">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m16 2 9 14-9 5-9-5 9-14Z" fill="currentColor" opacity=".9"/><path d="m7 19 9 5 9-5-9 11-9-11Z" fill="currentColor" opacity=".5"/></svg>
-      <span>ETH 结构台<small>结构研究工作台</small></span>
+      <span class="brand__mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m16 4 8.5 11.5L16 20.5l-8.5-5L16 4Z" fill="currentColor"/><path d="m7.5 18.5 8.5 5 8.5-5L16 28l-8.5-9.5Z" fill="currentColor" opacity=".55"/></svg></span>
+      <span class="brand__text">ETH 结构台<small>结构研究工作台</small></span>
     </a>
+    <div class="nav-caption">工作区</div>
     <nav class="workspace-nav" aria-label="页面区域">
       <a href="#verdict" aria-label="市场概览" aria-current="location"><svg aria-hidden="true"><use href="/vendor/lucide.svg#panels-top-left"></use></svg><span>市场概览</span></a>
       <a href="#plans" aria-label="研究预案"><svg aria-hidden="true"><use href="/vendor/lucide.svg#sliders-horizontal"></use></svg><span>研究预案</span></a>
       <a href="#position" aria-label="持仓与提醒"><svg aria-hidden="true"><use href="/vendor/lucide.svg#wallet"></use></svg><span>持仓与提醒</span></a>
       <a href="#detail" aria-label="技术细节"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg><span>技术细节</span></a>
     </nav>
-    <div class="sidebar__foot"><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p><small>v0.4.0</small></div>
+    <div class="sidebar__foot">
+      <div class="research-card">
+        <span class="research-card__icon"><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg></span>
+        <div><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p></div>
+      </div>
+      <small class="version">ETH Structure Desk · v0.5.0</small>
+    </div>
   </aside>
 
   <div class="workspace">
@@ -37,10 +57,16 @@
       <canvas class="spark" id="spark" width="140" height="34" aria-hidden="true"></canvas>
     </div>
     <div class="tape__meta">
-      <div class="feed-state"><span class="dot" id="dot" aria-hidden="true"></span><span id="feedLabel">连接行情</span><b id="stamp">—</b><small id="quoteAge">—</small></div><span class="latency" id="latency">— ms</span>
+      <div class="feed-state"><span class="dot" id="dot" aria-hidden="true"></span><span id="feedLabel">连接行情</span><b id="stamp">—</b><small id="quoteAge">—</small></div><span class="latency" id="latency">— ms</span><span class="tape__divider" aria-hidden="true"></span>
       <details class="preferences" id="preferences">
         <summary aria-label="显示与刷新设置"><svg aria-hidden="true"><use href="/vendor/lucide.svg#sliders-horizontal"></use></svg></summary>
-        <div class="preferences__body"><b>显示与刷新</b><span id="fng">—</span>
+        <div class="preferences__body"><b>显示与刷新</b>
+            <div class="theme-row"><span>外观</span><span class="theme-switch" role="group" aria-label="外观主题">
+              <button type="button" data-theme-choice="auto" aria-pressed="true">自动</button>
+              <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+              <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+            </span></div>
+            <span id="fng">—</span>
           <button type="button" id="updown" class="updown" aria-label="涨跌配色">绿涨红跌</button>
           <label class="refresh">报价刷新<select id="refresh" aria-label="报价刷新频率"><option value="1000" selected>1 秒</option><option value="3000">3 秒</option><option value="5000">5 秒</option></select></label><p class="settings-note">结构每 10 秒检查；ETF 等背景数据独立更新。</p>
         </div>
@@ -58,9 +84,9 @@
   <div id="alertbar" class="alertbar" aria-hidden="true" hidden></div>
 
   <main id="main" aria-busy="true">
-    <div class="page-heading"><div><h1>市场工作台</h1><p>ETH / USDT <span class="inline-mode">研究模式</span></p></div><button type="button" class="btn" data-open-review><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg>打开复核</button></div>
+    <div class="page-heading"><div><p class="page-heading__kicker">ETH / USDT <span class="inline-mode">研究模式</span></p><h1>市场概览</h1><p class="page-heading__sub">日内结构、关键位置与下一步</p></div><button type="button" class="btn btn--primary" data-open-review><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg>打开复核</button></div>
     <section class="market-strip" aria-label="市场数据与更新状态">
-      <div><span>24h 最高</span><b id="dayHigh">—</b></div><div><span>24h 最低</span><b id="dayLow">—</b></div><div><span>24h 成交额 / USDT</span><b id="dayVolume">—</b></div>
+      <div><span>24h 最高</span><b id="dayHigh">—</b></div><div><span>24h 最低</span><b id="dayLow">—</b></div><div><span>24h 成交额 <em>USDT</em></span><b id="dayVolume">—</b></div>
       <div class="structure-status" id="structureStatus"><span>结构更新时间</span><b id="structureStamp">等待结构数据</b><small id="pollLabel">1 秒报价</small></div>
     </section>
     <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
@@ -71,11 +97,11 @@
         <ul class="lights" id="v-lights"></ul>
       </div>
       <div class="verdict__todo">
-        <p class="eyebrow">接下来关注</p>
+        <span class="verdict__todo-label"><svg aria-hidden="true"><use href="/vendor/lucide.svg#clock-3"></use></svg>接下来关注</span>
         <p class="todo" id="v-todo"></p>
       </div>
       <figure class="mini-wrap">
-        <figcaption class="market-chart-toolbar"><span><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
+        <figcaption class="market-chart-toolbar"><span class="chart-title"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
           <span class="chart-segments" role="group" aria-label="主图周期"><button type="button" data-market-tf="15m" aria-pressed="false">15m</button><button type="button" data-market-tf="1H" aria-pressed="true">1H</button><button type="button" data-market-tf="4H" aria-pressed="false">4H</button></span>
           <button type="button" class="chart-fit" id="chartFit" aria-label="还原图表视野"><svg aria-hidden="true"><use href="/vendor/lucide.svg#maximize-2"></use></svg></button>
         </figcaption>
@@ -88,7 +114,7 @@
 
     <section class="position" id="position" aria-labelledby="pos-h">
       <header class="position__head">
-        <h2 id="pos-h">持仓监控</h2>
+        <div class="section-heading"><h2 id="pos-h">持仓与价格提醒</h2><p>记录仓位与风险；提醒只依赖本页面。</p></div>
         <form class="posform" autocomplete="off">
           <label>方向<select id="pSide" name="posSide">
             <option value="short">做空</option>
@@ -97,7 +123,7 @@
           <label>入场<input id="pEntry" name="posEntry" type="number" step="0.01" inputmode="decimal" autocomplete="off" /></label>
           <label>止损<input id="pStop" name="posStop" type="number" step="0.01" inputmode="decimal" autocomplete="off" /></label>
           <label>数量 ETH<input id="pQty" name="posQty" type="number" step="0.01" inputmode="decimal" autocomplete="off" /></label>
-          <button type="button" id="pNotify" class="btn">开启提醒</button>
+          <button type="button" id="pNotify" class="btn btn--primary">开启提醒</button>
           <button type="button" id="pFlat" class="btn btn--quiet">标记已平仓</button>
         </form>
       </header>
@@ -115,9 +141,9 @@
         <div id="paLog" class="palog" hidden></div>
         <form id="paForm" class="paform" autocomplete="off">
           <label class="sr-only" for="paPrice">自定义提醒价格</label>
-          <input id="paPrice" name="alertPrice" type="number" step="0.01" inputmode="decimal" placeholder="自定义价格" autocomplete="off" />
-          <button type="submit" class="btn btn--quiet">添加</button>
-          <button type="button" id="paAuto" class="btn">用当前关键位</button>
+          <input id="paPrice" name="alertPrice" type="number" step="0.01" inputmode="decimal" placeholder="输入提醒价格" autocomplete="off" />
+          <button type="submit" class="btn btn--quiet">添加提醒</button>
+          <button type="button" id="paAuto" class="btn btn--quiet">用当前关键位</button>
         </form>
         <p id="paHint" class="pahint" role="status" hidden></p>
       </div>
@@ -125,15 +151,13 @@
 
     <section class="plans" id="plans" aria-labelledby="plans-h">
       <header class="plans__head">
-        <div><h2 id="plans-h">研究预案</h2><p class="section-sub">比较条件，等待确认</p></div>
+        <div class="section-heading"><h2 id="plans-h">研究预案</h2><p class="section-sub">比较触发条件、成本后净盈亏比与参考数量，等待收盘确认。</p></div>
         <form class="sizing" autocomplete="off">
           <label>测算权益
-            <input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" />
-            <span>USDT</span>
+            <span class="input-affix"><input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" /><em>USDT</em></span>
           </label>
           <label>单笔风险
-            <input id="risk" name="risk" type="number" min="0.01" max="1" step="0.05" value="0.5" inputmode="decimal" autocomplete="off" />
-            <span>%</span>
+            <span class="input-affix"><input id="risk" name="risk" type="number" min="0.01" max="1" step="0.05" value="0.5" inputmode="decimal" autocomplete="off" /><em>%</em></span>
           </label>
         </form>
       </header>
@@ -148,13 +172,13 @@
         <p class="review-hint">这些是可调整的测算假设，不是账户费率。默认不加杠杆，数量受权益限制；单笔风险不超过 1%，第一目标净盈亏比至少 2:1。止损成交可能比估算更差，数量仍需按交易所规格核对。</p>
       </details>
       <div class="cards" id="cards"></div>
-      <div class="plans-footer"><p>仅供研究。策略优势尚未验证，不提供实盘准入或自动下单。</p><button type="button" class="text-btn" data-open-review>复核与判断记录</button></div>
+      <div class="plans-footer"><p>仅供研究。策略优势尚未验证，不提供实盘准入或自动下单。</p><button type="button" class="text-btn" data-open-review>复核与判断记录<svg aria-hidden="true"><use href="/vendor/lucide.svg#arrow-up-right"></use></svg></button></div>
       <details class="plan-context"><summary>预案的测算与使用边界</summary><p class="plans__note">预案由已收盘结构位推导；15m 只确认时机，1H / 4H 决定日内结构。数量与净盈亏比计入上述成本，按入场中值测算，实际成交后须重算。硬止损是入场后的边界，不等于等待触发时的取消线。现有回测未证明统计优势，新增规则尚未独立验证。</p></details>
       <div class="valid" id="valid" hidden></div>
     </section>
 
     <section class="why" aria-labelledby="why-h">
-      <h2 id="why-h">判断依据</h2>
+      <div class="section-heading"><h2 id="why-h">判断依据</h2><p>多周期证据、冲突项与数据完整性。</p></div>
       <ul class="reasons" id="reasons"></ul>
       <details class="glossary">
         <summary>名词解释：ADX、1R、阴包阳、共振位…</summary>
@@ -193,12 +217,12 @@
         <div class="statesbox"><h3>状态矩阵</h3><div id="states" class="states"></div></div>
       </div>
     </details>
-    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.4.0</span></footer>
+    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.5.0</span></footer>
   </main>
   </div>
 
   <dialog class="preflight" id="preflight" aria-labelledby="review-title">
-    <header class="sheet-head"><div><p class="eyebrow">研究工作流</p><h2 id="review-title" tabindex="-1">复核与判断记录</h2></div><button type="button" class="icon-btn" id="closeReview" aria-label="关闭复核">×</button></header>
+    <header class="sheet-head"><div><p class="eyebrow">研究工作流</p><h2 id="review-title" tabindex="-1">复核与判断记录</h2></div><button type="button" class="icon-btn" id="closeReview" aria-label="关闭复核"><svg aria-hidden="true"><use href="/vendor/lucide.svg#x"></use></svg></button></header>
     <div class="sheet-body">
       <p class="sheet-intro">保留此刻的依据与点位，先检查风险，再记录判断。</p>
         <form id="reviewForm" autocomplete="off">

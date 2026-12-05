@@ -165,7 +165,7 @@ function banner(errors, fatal) {
     ? ''
     : fatal
       ? `实时数据暂不可用：${errors.join(' / ')}${data ? '　当前显示上次成功的数据' : '　正在等待重试'}`
-      : '部分数据源不可用：' + errors.join(' / ') + '　其余功能照常';
+      : '部分背景数据仍在加载或暂不可用：' + errors.join(' / ') + '；行情、结构与预案不受影响。';
   if (msg === bannerMsg) return;
   bannerMsg = msg;
   el.hidden = !msg;
@@ -174,11 +174,83 @@ function banner(errors, fatal) {
   else delete el.dataset.fatal;
 }
 
+/* ────────────────────────── 图表颜色（暖色石墨主题） ────────────────────────── */
+const CHART_FALLBACK = Object.freeze({
+  ink: '#f5f5f7',
+  ink2: '#c7c7cc',
+  ink3: '#a8a8b0',
+  line: 'rgba(255,255,255,0.09)',
+  grid: 'rgba(255,255,255,0.06)',
+  bull: '#5fc39b',
+  bear: '#e8837b',
+  wait: '#e0b264',
+  onLight: '#241a0c',
+});
+
+/* 每次重绘读取 CSS 变量；主题或涨跌偏好变化后无需重建图表。 */
+function chartTheme() {
+  const css = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+  const readVar = (name, fallback) => {
+    const value = css ? css.getPropertyValue(name).trim() : '';
+    return value || fallback;
+  };
+  return {
+    ink: readVar('--ink', CHART_FALLBACK.ink),
+    ink2: readVar('--ink-2', CHART_FALLBACK.ink2),
+    ink3: readVar('--ink-3', CHART_FALLBACK.ink3),
+    line: readVar('--line', CHART_FALLBACK.line),
+    grid: readVar('--chart-grid', CHART_FALLBACK.grid),
+    bull: readVar('--bull', CHART_FALLBACK.bull),
+    bear: readVar('--bear', CHART_FALLBACK.bear),
+    wait: readVar('--wait', CHART_FALLBACK.wait),
+    onLight: readVar('--accent-ink', CHART_FALLBACK.onLight),
+  };
+}
+
+/* 关键位与成交量需要低透明度；把主题色统一转成 rgba，无法解析时退回原色。 */
+function chartAlpha(color, alpha) {
+  const value = String(color).trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(value);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    const n = parseInt(h.slice(0, 6), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  const rgb = /^rgba?\(([^)]+)\)$/i.exec(value);
+  if (rgb) {
+    const parts = rgb[1].replace(/[\/,]/g, ' ').split(/\s+/).filter(Boolean);
+    if (parts.length >= 3) {
+      const [r, g, b] = parts.map(Number);
+      if ([r, g, b].every(Number.isFinite)) return `rgba(${r},${g},${b},${alpha})`;
+    }
+  }
+  return value;
+}
+
+/* 红涨绿跌是用户偏好；支撑/阻力等语义色不随它反转。 */
+function chartTrend(theme) {
+  const reverse = document.body && document.body.dataset.upcolor === 'red';
+  return { up: reverse ? theme.bear : theme.bull, down: reverse ? theme.bull : theme.bear };
+}
+
+/* 仅重绘颜色，不重新取数；Lightweight Charts 由 market-chart.js 自行观察。 */
+function watchChartTheme() {
+  if (typeof MutationObserver !== 'function') return;
+  const repaint = () => {
+    drawSpark();
+    // 主图与折叠区大图都是 canvas；Lightweight Charts 由自己的观察器更新。
+    if (!window.LightweightCharts) drawMini();
+    const detail = $('#detail');
+    if (detail && detail.open) drawChart();
+  };
+  const observer = new MutationObserver(repaint);
+  observer.observe(document.body, { attributes: true, attributeFilter: ['data-upcolor', 'data-theme'] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+}
+watchChartTheme();
+
 /* ────────────────────────── 决策卡内紧凑 K 线 ────────────────────────── */
-const MINI_BULL = '76,183,154';
-const MINI_BEAR = '217,101,92';
-const MINI_WAIT = '227,166,60';
-const MINI_INK = '242,244,247';
 
 function drawMini() {
   if (window.MarketChart && MarketChart.render(data)) return;
@@ -199,6 +271,8 @@ function drawMini() {
   const bars = (data.ohlc1h || []).slice(-44);
   if (bars.length < 2) return;
   const px = data.price.last;
+  const theme = chartTheme();
+  const trend = chartTrend(theme);
 
   const padR = 72;
   const padT = 5;
@@ -219,7 +293,7 @@ function drawMini() {
     const yy = y(l.price);
     ctx.save();
     ctx.setLineDash([4, 5]);
-    ctx.strokeStyle = `rgba(${MINI_WAIT},0.35)`;
+    ctx.strokeStyle = chartAlpha(theme.wait, 0.42);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, yy + 0.5);
@@ -232,9 +306,9 @@ function drawMini() {
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i];
     const rising = b.c >= b.o;
-    const col = rising ? MINI_BULL : MINI_BEAR;
+    const col = rising ? trend.up : trend.down;
     const cx = xc(i);
-    ctx.strokeStyle = `rgba(${col},0.9)`;
+    ctx.strokeStyle = chartAlpha(col, 0.9);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(cx, y(b.h));
@@ -242,7 +316,7 @@ function drawMini() {
     ctx.stroke();
     const yO = y(b.o);
     const yC = y(b.c);
-    ctx.fillStyle = `rgba(${col},0.9)`;
+    ctx.fillStyle = chartAlpha(col, 0.9);
     ctx.fillRect(cx - cw / 2, Math.min(yO, yC), cw, Math.max(1, Math.abs(yC - yO)));
   }
 
@@ -250,7 +324,7 @@ function drawMini() {
   const yy = y(px);
   ctx.save();
   ctx.setLineDash([3, 3]);
-  ctx.strokeStyle = `rgba(${MINI_INK},0.42)`;
+  ctx.strokeStyle = chartAlpha(theme.ink2, 0.42);
   ctx.beginPath();
   ctx.moveTo(0, yy + 0.5);
   ctx.lineTo(W - padR, yy + 0.5);
@@ -261,9 +335,9 @@ function drawMini() {
   const tag = nf(px, 2);
   const tw = ctx.measureText(tag).width;
   const tagW = Math.min(tw + 12, padR - 12);
-  ctx.fillStyle = `rgb(${MINI_INK})`;
+  ctx.fillStyle = theme.ink;
   ctx.fillRect(W - padR + 4, yy - 7.5, tagW, 15);
-  ctx.fillStyle = '#0a0c11';
+  ctx.fillStyle = theme.onLight;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillText(tag, W - padR + 9, yy + 0.5);
@@ -271,7 +345,7 @@ function drawMini() {
 
   // 区间极值：小灰字
   ctx.font = '9px "Cascadia Mono", Consolas, monospace';
-  ctx.fillStyle = 'rgba(127,139,153,0.9)';
+  ctx.fillStyle = theme.ink3;
   ctx.fillText(nf(hi, 0), W - padR + 6, padT + 7);
   ctx.fillText(nf(lo, 0), W - padR + 6, H - padB - 1);
 }
@@ -1161,13 +1235,8 @@ function drawSpark() {
   ctx.beginPath();
   pts.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
   const rising = pts[pts.length - 1] >= pts[0];
-  ctx.strokeStyle = rising
-    ? updownPref === 'red'
-      ? '#d4695f'
-      : '#46a882'
-    : updownPref === 'red'
-      ? '#46a882'
-      : '#d4695f';
+  const trend = chartTrend(chartTheme());
+  ctx.strokeStyle = rising ? trend.up : trend.down;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 }
@@ -1286,6 +1355,8 @@ function drawChart() {
   if (bars.length < 2 || !Number.isFinite(data.price.last)) return;
   const closes = bars.map((b) => b.c);
   const px = data.price.last;
+  const theme = chartTheme();
+  const trend = chartTrend(theme);
 
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(W * dpr);
@@ -1318,19 +1389,19 @@ function drawChart() {
   ctx.textBaseline = 'middle';
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
     const yy = y(v);
-    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    ctx.strokeStyle = theme.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, yy + 0.5);
     ctx.lineTo(W - padR + 6, yy + 0.5);
     ctx.stroke();
-    ctx.fillStyle = '#5c6a77';
+    ctx.fillStyle = theme.ink3;
     ctx.fillText(nf(v, 0), W - padR + 10, yy);
   }
 
   // K 线 + 成交量
-  const UP = '#46b892';
-  const DOWN = '#e0645c';
+  const UP = trend.up;
+  const DOWN = trend.down;
   const maxV = Math.max(...bars.map((b) => b.v), 1);
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i];
@@ -1358,12 +1429,12 @@ function drawChart() {
 
     // 成交量
     const vh = (b.v / maxV) * (volH - 2);
-    ctx.fillStyle = rising ? 'rgba(70,184,146,0.34)' : 'rgba(224,100,92,0.34)';
+    ctx.fillStyle = chartAlpha(col, 0.32);
     ctx.fillRect(cx - cw / 2, volTop + (volH - 2) - vh, cw, vh);
   }
 
   // 价格区与成交量区的分隔
-  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.strokeStyle = theme.line;
   ctx.beginPath();
   ctx.moveTo(0, volTop - gapV / 2);
   ctx.lineTo(W - padR, volTop - gapV / 2);
@@ -1374,7 +1445,7 @@ function drawChart() {
     const yy = y(l.price);
     ctx.save();
     ctx.setLineDash(l.key ? [5, 4] : [2, 5]);
-    ctx.strokeStyle = l.key ? 'rgba(216,163,65,0.5)' : l.side === 'res' ? 'rgba(212,105,95,0.26)' : 'rgba(70,168,130,0.26)';
+    ctx.strokeStyle = l.key ? chartAlpha(theme.wait, 0.55) : l.side === 'res' ? chartAlpha(theme.bear, 0.38) : chartAlpha(theme.bull, 0.38);
     ctx.lineWidth = l.key ? 1.2 : 1;
     ctx.beginPath();
     ctx.moveTo(0, yy);
@@ -1386,20 +1457,20 @@ function drawChart() {
   const yy = y(px);
   ctx.save();
   ctx.setLineDash([3, 3]);
-  ctx.strokeStyle = 'rgba(238,242,246,0.45)';
+  ctx.strokeStyle = chartAlpha(theme.ink2, 0.45);
   ctx.beginPath();
   ctx.moveTo(0, yy);
   ctx.lineTo(W - padR, yy);
   ctx.stroke();
   ctx.restore();
 
-  ctx.fillStyle = '#eef2f6';
+  ctx.fillStyle = theme.ink;
   ctx.beginPath();
   ctx.arc(xc(bars.length - 1), yy, 2.6, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
   ctx.arc(xc(bars.length - 1), yy, 6, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(238,242,246,0.16)';
+  ctx.fillStyle = chartAlpha(theme.ink, 0.16);
   ctx.fill();
 
   // 右轴现价标签
@@ -1409,9 +1480,9 @@ function drawChart() {
   const tagX = W - padR + 5;
   const tagW = Math.min(tw + 12, padR - 9);
   const tagH = 16;
-  ctx.fillStyle = '#eef2f6';
+  ctx.fillStyle = theme.ink;
   ctx.fillRect(tagX, yy - tagH / 2, tagW, tagH);
-  ctx.fillStyle = '#0a0d11';
+  ctx.fillStyle = theme.onLight;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillText(tag, tagX + 6, yy + 0.5);
@@ -1420,7 +1491,7 @@ function drawChart() {
   const tick = Math.max(1, Math.ceil(bars.length / 7));
   const spanH = (bars[bars.length - 1].t - bars[0].t) / 3600000;
   const showDate = spanH > 36;
-  ctx.fillStyle = '#68747f';
+  ctx.fillStyle = theme.ink3;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   let prevLabel = '';

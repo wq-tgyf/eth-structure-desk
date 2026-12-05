@@ -2,8 +2,106 @@
 window.MarketChart = (() => {
   const $ = s => document.querySelector(s);
   const container = $('#marketChart');
-  let chart, series, priceLine, snapshot, quote, timeframe = '1H', lastData = '', lastColours = '', controller, loading = false;
-  let lastFetched = 0, bars = [], levels = [], levelSignature = '';
+  let chart, series, priceLine, snapshot, quote, timeframe = '1H', lastData = '', controller, loading = false;
+  let lastFetched = 0, bars = [], levels = [], levelSignature = '', themeSignature = '';
+
+  const FALLBACK_THEME = Object.freeze({
+    surface: '#1a1a1d',
+    surface3: '#2b2b30',
+    ink: '#f5f5f7',
+    ink3: '#a8a8b0',
+    line: 'rgba(255,255,255,0.09)',
+    grid: 'rgba(255,255,255,0.06)',
+    bull: '#5fc39b',
+    bear: '#e8837b',
+    accentInk: '#241a0c',
+    mono: '"Cascadia Mono", ui-monospace, Consolas, monospace',
+  });
+
+  /* 颜色只从 CSS 变量读取；变量尚未生效时使用与石墨主题一致的兜底值。 */
+  function readTheme() {
+    const css = getComputedStyle(document.documentElement);
+    const read = (name, fallback) => {
+      const value = css.getPropertyValue(name).trim();
+      return value || fallback;
+    };
+    return {
+      surface: read('--surface', FALLBACK_THEME.surface),
+      surface3: read('--surface-3', FALLBACK_THEME.surface3),
+      ink: read('--ink', FALLBACK_THEME.ink),
+      ink3: read('--ink-3', FALLBACK_THEME.ink3),
+      line: read('--line', FALLBACK_THEME.line),
+      grid: read('--chart-grid', FALLBACK_THEME.grid),
+      bull: read('--bull', FALLBACK_THEME.bull),
+      bear: read('--bear', FALLBACK_THEME.bear),
+      accentInk: read('--accent-ink', FALLBACK_THEME.accentInk),
+      mono: read('--mono', FALLBACK_THEME.mono),
+    };
+  }
+
+  function alpha(color, value) {
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(String(color).trim());
+    if (hex) {
+      let h = hex[1];
+      if (h.length === 3) h = h.split('').map(c => c + c).join('');
+      const n = parseInt(h.slice(0, 6), 16);
+      return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${value})`;
+    }
+    const rgb = /^rgba?\(([^)]+)\)$/i.exec(String(color).trim());
+    if (rgb) {
+      const parts = rgb[1].replace(/[\/,]/g, ' ').split(/\s+/).filter(Boolean);
+      if (parts.length >= 3) {
+        const [r, g, b] = parts.map(Number);
+        if ([r, g, b].every(Number.isFinite)) return `rgba(${r},${g},${b},${value})`;
+      }
+    }
+    return color;
+  }
+
+  function levelColor(theme, side) {
+    return alpha(side === 'sup' ? theme.bull : theme.bear, 0.45);
+  }
+
+  /* 主题或涨跌偏好变化时只 applyOptions，不重建图表、不重新请求行情。 */
+  function colours() {
+    const theme = readTheme();
+    const reverse = document.body.dataset.upcolor === 'red';
+    const up = reverse ? theme.bear : theme.bull;
+    const down = reverse ? theme.bull : theme.bear;
+    const signature = JSON.stringify([theme, up, down]);
+    if (signature === themeSignature) return;
+    themeSignature = signature;
+
+    if (series) {
+      series.applyOptions({
+        upColor: up, downColor: down, wickUpColor: up, wickDownColor: down,
+        borderUpColor: up, borderDownColor: down,
+      });
+    }
+    if (chart) {
+      chart.applyOptions({
+        layout: {
+          background: { type: 'solid', color: theme.surface },
+          textColor: theme.ink3,
+          fontFamily: theme.mono,
+          panes: { separatorColor: theme.line },
+        },
+        grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
+        crosshair: {
+          vertLine: { color: alpha(theme.ink3, 0.45), labelBackgroundColor: theme.surface3 },
+          horzLine: { color: alpha(theme.ink3, 0.45), labelBackgroundColor: theme.surface3 },
+        },
+      });
+    }
+    if (priceLine) {
+      priceLine.applyOptions({
+        color: alpha(theme.ink, 0.55),
+        axisLabelColor: theme.ink,
+        axisLabelTextColor: theme.accentInk,
+      });
+    }
+    levels.forEach(item => item.line.applyOptions({ color: levelColor(theme, item.side) }));
+  }
   const fmt = n => Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
   const time = t => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   function resetView() {
@@ -15,30 +113,25 @@ window.MarketChart = (() => {
     if (!bar) return;
     $('#chartValues').textContent = `开 ${fmt(bar.open)}  高 ${fmt(bar.high)}  低 ${fmt(bar.low)}  收 ${fmt(bar.close)}`;
   }
-  function colours() {
-    const reverse = document.body.dataset.upcolor === 'red';
-    const up = reverse ? '#f18e88' : '#6ac6a5', down = reverse ? '#6ac6a5' : '#f18e88';
-    if (lastColours === up || !series) return;
-    lastColours = up;
-    series.applyOptions({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down });
-  }
   function ensure() {
     if (chart) return true;
     if (!window.LightweightCharts) { container.hidden = true; $('#mini').hidden = false; return false; }
+    const theme = readTheme();
     chart = LightweightCharts.createChart(container, {
       autoSize: true,
-      layout: { background: { type: 'solid', color: '#151c27' }, textColor: '#9caec8', fontFamily: 'system-ui, sans-serif', fontSize: 11, attributionLogo: true },
-      grid: { vertLines: { color: '#ffffff04' }, horzLines: { color: '#ffffff0a' } },
+      layout: { background: { type: 'solid', color: theme.surface }, textColor: theme.ink3, fontFamily: theme.mono, fontSize: 11, attributionLogo: true, panes: { separatorColor: theme.line } },
+      grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: .12, bottom: .08 } },
       timeScale: { timeVisible: true, secondsVisible: false, borderVisible: false, rightOffset: 3 },
-      crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#8fb6ff88', labelBackgroundColor: '#344e78' }, horzLine: { color: '#8fb6ff88', labelBackgroundColor: '#344e78' } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: alpha(theme.ink3, 0.45), labelBackgroundColor: theme.surface3 }, horzLine: { color: alpha(theme.ink3, 0.45), labelBackgroundColor: theme.surface3 } },
       localization: { locale: 'zh-CN', timeFormatter: t => new Date(t * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) },
       handleScroll: { vertTouchDrag: false, horzTouchDrag: true, mouseWheel: false, pressedMouseMove: true },
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true },
     });
     series = chart.addSeries(LightweightCharts.CandlestickSeries, { borderVisible: false, priceLineVisible: false, lastValueVisible: false });
-    priceLine = series.createPriceLine({ price: 1, color: '#a8c7ff', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false, lineVisible: false, title: '报价' });
+    priceLine = series.createPriceLine({ price: 1, color: alpha(theme.ink, 0.55), lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false, lineVisible: false, axisLabelColor: theme.ink, axisLabelTextColor: theme.accentInk, title: '报价' });
     chart.subscribeCrosshairMove(event => legend(event.seriesData.get(series) || bars[bars.length - 1]));
+    themeSignature = '';
     colours();
     return true;
   }
@@ -85,8 +178,11 @@ window.MarketChart = (() => {
     const nearest = d.nearest || {};
     const key = JSON.stringify([nearest.sup && nearest.sup.price, nearest.res && nearest.res.price]);
     if (key !== levelSignature) {
-      levels.forEach(line => series.removePriceLine(line));
-      levels = [['sup','支撑','#6ac6a566'],['res','阻力','#f18e8866']].filter(([k]) => nearest[k]).map(([k,title,color]) => series.createPriceLine({ price: nearest[k].price, color, lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false, title }));
+      levels.forEach(item => series.removePriceLine(item.line));
+      levels = [['sup','支撑'],['res','阻力']].filter(([k]) => nearest[k]).map(([side,title]) => ({
+        side,
+        line: series.createPriceLine({ price: nearest[side].price, color: levelColor(readTheme(), side), lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false, title }),
+      }));
       levelSignature = key;
     }
     if (quote) quoteLine(quote);
@@ -105,6 +201,8 @@ window.MarketChart = (() => {
     } else load(next);
   }));
   $('#chartFit').addEventListener('click', resetView);
-  new MutationObserver(colours).observe(document.body, { attributes: true, attributeFilter: ['data-upcolor'] });
+  const themeObserver = new MutationObserver(colours);
+  themeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-upcolor', 'data-theme'] });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   return { render, quote: quoteLine };
 })();

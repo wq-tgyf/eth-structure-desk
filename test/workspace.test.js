@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { springStep } = require('../public/workspace');
+const { springStep, resolveTheme } = require('../public/workspace');
 
 test('sheet spring settles without overshoot at varied frame rates', () => {
   for (const dt of [1/30,1/60,1/120]) {
@@ -21,4 +21,13 @@ test('retargeting preserves the on-screen position and velocity at the seam', ()
   assert.ok(closing.value < opening.value);
   const reopened = springStep(closing.value,closing.velocity,1,1);
   assert.ok(Math.abs(reopened.value - 1) < .001);
+});
+
+test('theme resolution follows auto, explicit choice, and safe fallback', () => {
+  assert.equal(resolveTheme('auto', false), 'dark');
+  assert.equal(resolveTheme('auto', true), 'light');
+  assert.equal(resolveTheme('dark', true), 'dark');
+  assert.equal(resolveTheme('light', false), 'light');
+  assert.equal(resolveTheme(undefined, true), 'light');
+  assert.equal(resolveTheme('sepia', false), 'dark');
 });

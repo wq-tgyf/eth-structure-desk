@@ -11,3 +11,5 @@ _review/
 data/local/
 .firecrawl/
 work/
+.tmp/
+.dsh-acl-recovery/

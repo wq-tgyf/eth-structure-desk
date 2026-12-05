@@ -2,7 +2,11 @@
 
 面向手动 ETH 交易的本地结构分析面板。聚合行情与多周期指标，展示支撑阻力、条件方案、止损、目标、仓位和到价提醒。保持“辅助判断与纪律”的定位。
 
-当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04。
+当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04；v0.5 界面更新：2026-12-06。
+
+## v0.5.0：Apple HIG 工作台视觉刷新
+
+采用中性石墨表面、发丝分隔和单一琥珀强调色，去除旧蓝黑辉光与指针追光；新增跟随系统的自动 / 深色 / 浅色外观。重排页头、判断与主图、预案卡和持仓表单，提升文字对比度与移动端触控；主图和备用 K 线随主题及涨跌偏好换色。业务逻辑、风险阈值、记录格式和回测基线不变，33 项离线测试通过。设计说明见 [UI_APPLE_REFRESH.md](docs/UI_APPLE_REFRESH.md)。
 
 ## v0.4.0：快速报价与交互图表
 
@@ -67,7 +71,7 @@ node --use-env-proxy server.js
 | `lib/market-review.js` | 已收盘、时效、日内方向、逐项确认与研究状态 |
 | `public/risk.js` | 服务端与浏览器共用的成本 / 数量 / 风险审查 |
 | `public/review-ui.js` | 交易前复核、冻结预案、浏览器判断记录与导出 |
-| `public/workspace.js` / `public/workspace.css` | 工作台布局、导航、原生复核面板与临界阻尼弹簧 |
+| `public/workspace.js` / `public/workspace.css` | v0.5 主题切换、工作台布局、导航、原生复核面板与临界阻尼弹簧 |
 | `public/market-chart.js` / `public/quote-state.js` | 交互主图与报价时效 / 乱序保护 |
 | `lib/background-feed.js` / `public/vendor/` | 非阻塞背景缓存与固定版本的前端组件 / 许可证 |
 | `public/` | 页面、样式、渲染、持仓与提醒 |
