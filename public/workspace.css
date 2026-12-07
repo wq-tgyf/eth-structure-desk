@@ -1062,6 +1062,11 @@ main.is-stale { opacity: .55; saturate: .5; }
   .preferences__body { position: fixed; right: 14px; top: 96px; width: min(264px, calc(100vw - 28px)); }
 
   main { gap: 14px; padding: 18px 14px calc(96px + env(safe-area-inset-bottom)); }
+  /* 手机单列：关注点位与卡内数量行必须换行，单行 nowrap 会把整页撑出横向滚动 */
+  .plan-points { flex-wrap: wrap; }
+  .plan-points > span { white-space: normal; overflow-wrap: anywhere; }
+  .plans .card__size { white-space: normal; }
+  .plans .card__size > span { white-space: normal; }
   .page-heading { align-items: flex-start; gap: 12px; }
   .page-heading h1 { font-size: 24px; }
   .page-heading__sub { font-size: 11.5px; }
@@ -1076,7 +1081,7 @@ main.is-stale { opacity: .55; saturate: .5; }
   .market-strip > div:nth-child(odd) { padding-left: 0; }
   .structure-status small { font-size: 9px; }
 
-  .verdict { padding: 17px; gap: 14px; border-radius: 16px; }
+  .verdict { min-height: 0; padding: 17px; gap: 14px; border-radius: 16px; }
   .verdict__headline { font-size: 23px; line-height: 1.32; max-width: none; }
   .verdict__sub { font-size: 12px; line-height: 1.75; }
   .lights { gap: 5px 14px; margin-top: 12px; }
@@ -1370,8 +1375,11 @@ main.is-stale { opacity: .55; saturate: .5; }
 .plans .card__actions { display: flex; gap: 6px; }
 .plans .card__actions > button { min-height: 28px; font-size: 11.5px; }
 
-/* 条件未确认时收起复核入口；由 app.js 把 data-review-gate 置为 open */
-.plans[data-review-gate="closed"] .plans-footer [data-open-review] { display: none; }
+/* 条件未确认时只收紧“检查预案”动作，不再隐藏整个复核入口。
+   v0.6 曾把 footer 的 [data-open-review] 直接 display:none，导致条件未确认时
+   复核与判断记录（含“只记录观望”）完全无法打开；记录入口本身应始终可达。 */
+.plans[data-review-gate="closed"] .plans-footer [data-open-review] { color: var(--ink-3); }
+.plans[data-review-gate="closed"] .plans-footer [data-open-review]:hover { color: var(--accent); }
 
 @media (min-width: 1025px) {
   :root { --tape-h: 56px; }
@@ -1507,6 +1515,7 @@ body.is-stale .plan-toast { top: calc(var(--tape-h) + 74px); }
   /* 关注态独占一行：不再与数据核验抢宽度，避免「已锁定 / 已到期」被截掉 */
   .plans > .focus-state { grid-column: 1 / -1; grid-row: 2; max-width: none; justify-self: start; }
   .plans > .plan-points { grid-column: 1 / -1; grid-row: 3; min-width: 0; min-height: 18px; flex-wrap: nowrap; overflow: hidden; }
+  .plans > .plan-points > span { min-width: 0; }
   .plans > .plan-points > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .plans > .cards { grid-column: 1 / -1; grid-row: 4; }
   .plans > .research-meta { grid-column: 1 / -1; grid-row: 5; margin: 0; padding: 4px 8px; }
@@ -1607,8 +1616,37 @@ body.is-stale .plan-toast { top: calc(var(--tape-h) + 74px); }
   .plans .row dd[data-f="targets"] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .plans .card__size { max-height: 12px; min-height: 0; gap: 4px; padding: 0; overflow: hidden; font-size: 8px; line-height: 1.2; }
   .plans .card__size > span { white-space: nowrap; }
+  /* 手机单列：卡内数量行与关注点位必须换行，否则会把页面撑出横向滚动 */
+  .plans .card__size { white-space: normal; }
+  .plans .card__size > span { white-space: normal; }
   .plans .card__confirmation { overflow: hidden; font-size: 9px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
   .plans .card__conditions > summary { min-height: 17px; font-size: 9px; }
   .plans .card__actions { gap: 4px; }
   .plans .card__actions > button { min-height: 24px; padding: 0 7px; font-size: 10px; }
+}
+
+/* ══ v0.6 手机端横向溢出修复（置于文件末尾，覆盖前面更早的 nowrap 规则） ══
+   v0.6 新增的 .plan-points 单行省略与卡内数量行 nowrap 在 390px 下
+   会把整页撑到 461px。手机单列不需要跨卡对齐，允许换行。 */
+@media (max-width: 760px) {
+  .plan-points { flex-wrap: wrap; }
+  .plan-points > span { white-space: normal; overflow-wrap: anywhere; }
+  .plans .card__size { white-space: normal; overflow-wrap: anywhere; max-height: none; }
+  .plans .card__size > span { white-space: normal; }
+  .plans .row dd[data-f="targets"] { white-space: normal; }
+  .plans .card__confirmation { white-space: normal; }
+  .focus-state { white-space: normal; }
+  .research-meta, .research-meta details, #researchEvidence, #researchEvidence p { min-width: 0; overflow-wrap: anywhere; }
+}
+
+
+/* v0.6 手机：数据核验行改为可换行，避免 details 的 nowrap 顶出视口 */
+@media (max-width: 760px) {
+  .plans .research-meta { flex-wrap: wrap; }
+  .plans .research-meta__summary { flex: 1 1 100%; flex-wrap: wrap; overflow: visible; }
+  .plans .research-meta__summary p { white-space: normal; overflow: visible; }
+  .plans .research-meta__summary p:first-child { flex-wrap: wrap; overflow: visible; }
+  .plans .research-meta #researchQuality { white-space: normal; }
+  .plans .research-meta details { flex: 1 1 100%; }
+  .plans .research-meta summary { white-space: normal; }
 }
