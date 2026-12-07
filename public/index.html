@@ -34,7 +34,7 @@
     <div class="nav-caption">工作区</div>
     <nav class="workspace-nav" aria-label="页面区域">
       <a href="#verdict" aria-label="市场概览" aria-current="location"><svg aria-hidden="true"><use href="/vendor/lucide.svg#panels-top-left"></use></svg><span>市场概览</span></a>
-      <a href="#plans" aria-label="研究预案"><svg aria-hidden="true"><use href="/vendor/lucide.svg#sliders-horizontal"></use></svg><span>研究预案</span></a>
+      <a href="#plans" aria-label="预案"><svg aria-hidden="true"><use href="/vendor/lucide.svg#sliders-horizontal"></use></svg><span>预案</span></a>
       <a href="#position" aria-label="持仓与提醒"><svg aria-hidden="true"><use href="/vendor/lucide.svg#wallet"></use></svg><span>持仓与提醒</span></a>
       <a href="#detail" aria-label="技术细节"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg><span>技术细节</span></a>
     </nav>
@@ -43,7 +43,7 @@
         <span class="research-card__icon"><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg></span>
         <div><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p></div>
       </div>
-      <small class="version">ETH Structure Desk · v0.5.0</small>
+      <small class="version">ETH Structure Desk · v0.6.0</small>
     </div>
   </aside>
 
@@ -74,20 +74,30 @@
     </div>
   </header>
 
-  <div id="stale" class="stale" role="status" hidden>
-    <b>数据已过期</b>
-    <span id="staleMeta">暂停下单，等待重连</span>
-    <button type="button" id="staleRetry" class="btn btn--quiet">立即重试</button>
+  <div id="noticeStack" class="notice-stack">
+    <div id="stale" class="stale" role="status" hidden>
+      <b>数据已过期</b>
+      <span id="staleMeta">暂停判读，等待重连</span>
+      <button type="button" id="staleRetry" class="btn btn--quiet">立即重试</button>
+    </div>
+    <div id="banner" class="banner" role="status" hidden></div>
   </div>
-
-  <div id="banner" class="banner" role="status" hidden></div>
   <div id="alertbar" class="alertbar" aria-hidden="true" hidden></div>
 
   <main id="main" aria-busy="true">
-    <div class="page-heading"><div><p class="page-heading__kicker">ETH / USDT <span class="inline-mode">研究模式</span></p><h1>市场概览</h1><p class="page-heading__sub">日内结构、关键位置与下一步</p></div><button type="button" class="btn btn--primary" data-open-review><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg>打开复核</button></div>
-    <section class="market-strip" aria-label="市场数据与更新状态">
-      <div><span>24h 最高</span><b id="dayHigh">—</b></div><div><span>24h 最低</span><b id="dayLow">—</b></div><div><span>24h 成交额 <em>USDT</em></span><b id="dayVolume">—</b></div>
-      <div class="structure-status" id="structureStatus"><span>结构更新时间</span><b id="structureStamp">等待结构数据</b><small id="pollLabel">1 秒报价</small></div>
+    <header class="desk-head">
+      <div class="desk-head__id"><p class="page-heading__kicker">ETH / USDT <span class="inline-mode">研究模式</span></p><h1 class="desk-head__title">市场概览</h1></div>
+      <p class="desk-head__sub">结构 · 关键位 · 下一步</p>
+    </header>
+    <section class="status-row" aria-label="市场数据与关键位">
+      <div class="market-strip" aria-label="市场数据与更新状态">
+        <div><span>24h 最高</span><b id="dayHigh">—</b></div><div><span>24h 最低</span><b id="dayLow">—</b></div><div><span>24h 成交额 <em>USDT</em></span><b id="dayVolume">—</b></div>
+        <div class="structure-status" id="structureStatus"><span>结构更新</span><b id="structureStamp">等待结构数据</b><small id="pollLabel">1 秒报价</small></div>
+      </div>
+      <div class="key-levels" aria-label="当前市场关键位">
+        <div><span>上方阻力</span><b id="marketResistance">等待结构数据</b></div>
+        <div><span>下方支撑</span><b id="marketSupport">等待结构数据</b></div>
+      </div>
     </section>
     <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
       <div class="verdict__body">
@@ -100,16 +110,55 @@
         <span class="verdict__todo-label"><svg aria-hidden="true"><use href="/vendor/lucide.svg#clock-3"></use></svg>接下来关注</span>
         <p class="todo" id="v-todo"></p>
       </div>
-      <figure class="mini-wrap">
-        <figcaption class="market-chart-toolbar"><span class="chart-title"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
+    </section>
+
+    <details class="chart-dock" id="chartDetail">
+      <summary class="chart-dock__bar chart-preview">
+        <span class="chart-dock__title"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
+        <canvas id="mini" role="img" aria-label="ETH 结构走势小型预览"></canvas>
+        <span class="chart-dock__action">看图 <svg aria-hidden="true"><use href="/vendor/lucide.svg#chevron-down"></use></svg></span>
+      </summary>
+      <figure class="chart-dock__body chart-expanded">
+        <figcaption class="market-chart-toolbar">
           <span class="chart-segments" role="group" aria-label="主图周期"><button type="button" data-market-tf="15m" aria-pressed="false">15m</button><button type="button" data-market-tf="1H" aria-pressed="true">1H</button><button type="button" data-market-tf="4H" aria-pressed="false">4H</button></span>
           <button type="button" class="chart-fit" id="chartFit" aria-label="还原图表视野"><svg aria-hidden="true"><use href="/vendor/lucide.svg#maximize-2"></use></svg></button>
         </figcaption>
-        <p class="chart-values" id="chartValues">等待 K 线数据</p>
+        <p class="chart-values" id="chartValues">等待结构数据</p>
         <div id="marketChart" aria-label="ETH 交互 K 线图，支持缩放与十字线" aria-describedby="marketChartStatus"></div>
-        <canvas id="mini" role="img" aria-label="ETH 结构 K 线备用图" hidden></canvas>
         <div class="chart-foot"><span id="marketChartStatus">等待结构数据</span><span>含未收盘参考</span></div>
       </figure>
+    </details>
+
+    <section class="plans" id="plans" aria-labelledby="plans-h" data-review-gate="closed">
+      <header class="plans__head">
+        <div class="section-heading"><h2 id="plans-h">预案</h2><p class="section-sub">区间 · 止损 · 目标 · 净盈亏比</p></div>
+        <form class="sizing" autocomplete="off">
+          <label>测算权益
+            <span class="input-affix"><input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" /><em>USDT</em></span>
+          </label>
+          <label>单笔风险
+            <span class="input-affix"><input id="risk" name="risk" type="number" min="0.01" max="1" step="0.05" value="0.5" inputmode="decimal" autocomplete="off" /><em>%</em></span>
+          </label>
+        </form>
+      </header>
+      <div class="research-meta" id="researchMeta">等待来源与已收盘数据核验</div>
+      <div class="focus-state" id="focusState" aria-live="polite"></div>
+      <div class="plan-points" id="planPoints" aria-live="polite"></div>
+      <div class="plan-toast" id="planToast" role="status" aria-live="polite" hidden></div>
+      <button type="button" class="text-btn plan-notify" id="planNotify" aria-pressed="false">开启桌面通知</button>
+      <details class="cost-settings">
+        <summary>成本假设与风险上限</summary>
+        <div class="review-fields">
+          <label>每侧手续费 %<input id="feePct" type="number" min="0" max="5" step="0.01" value="0.05" inputmode="decimal" /></label>
+          <label>每侧预计滑点 %<input id="slippagePct" type="number" min="0" max="5" step="0.01" value="0.02" inputmode="decimal" /></label>
+          <label>预计不利资金费 %<input id="fundingPct" type="number" min="0" max="5" step="0.001" value="0" inputmode="decimal" /></label>
+        </div>
+        <p class="review-hint">这些是可调整的测算假设，不是账户费率。默认不加杠杆，数量受权益限制；单笔风险不超过 1%，第一目标净盈亏比至少 2:1。止损成交可能比估算更差，数量仍需按交易所规格核对。</p>
+      </details>
+      <div class="cards" id="cards"></div>
+      <div class="plans-footer"><p>仅供研究。策略优势尚未验证，不提供实盘准入或自动下单。</p><button type="button" class="text-btn" data-open-review>复核与判断记录<svg aria-hidden="true"><use href="/vendor/lucide.svg#arrow-up-right"></use></svg></button></div>
+      <details class="plan-context"><summary>预案的测算与使用边界</summary><p class="plans__note">预案由已收盘结构位推导；15m 只确认时机，1H / 4H 决定日内结构。数量与净盈亏比计入上述成本，按入场中值测算，实际成交后须重算。硬止损是入场后的边界，不等于等待触发时的取消线。现有回测未证明统计优势，新增规则尚未独立验证。</p></details>
+      <div class="valid" id="valid" hidden></div>
     </section>
 
     <section class="position" id="position" aria-labelledby="pos-h">
@@ -147,34 +196,6 @@
         </form>
         <p id="paHint" class="pahint" role="status" hidden></p>
       </div>
-    </section>
-
-    <section class="plans" id="plans" aria-labelledby="plans-h">
-      <header class="plans__head">
-        <div class="section-heading"><h2 id="plans-h">研究预案</h2><p class="section-sub">比较触发条件、成本后净盈亏比与参考数量，等待收盘确认。</p></div>
-        <form class="sizing" autocomplete="off">
-          <label>测算权益
-            <span class="input-affix"><input id="eq" name="equity" type="number" min="1" step="100" value="10000" inputmode="decimal" autocomplete="off" /><em>USDT</em></span>
-          </label>
-          <label>单笔风险
-            <span class="input-affix"><input id="risk" name="risk" type="number" min="0.01" max="1" step="0.05" value="0.5" inputmode="decimal" autocomplete="off" /><em>%</em></span>
-          </label>
-        </form>
-      </header>
-      <div class="research-meta" id="researchMeta">等待来源与已收盘数据核验</div>
-      <details class="cost-settings">
-        <summary>成本假设与风险上限</summary>
-        <div class="review-fields">
-          <label>每侧手续费 %<input id="feePct" type="number" min="0" max="5" step="0.01" value="0.05" inputmode="decimal" /></label>
-          <label>每侧预计滑点 %<input id="slippagePct" type="number" min="0" max="5" step="0.01" value="0.02" inputmode="decimal" /></label>
-          <label>预计不利资金费 %<input id="fundingPct" type="number" min="0" max="5" step="0.001" value="0" inputmode="decimal" /></label>
-        </div>
-        <p class="review-hint">这些是可调整的测算假设，不是账户费率。默认不加杠杆，数量受权益限制；单笔风险不超过 1%，第一目标净盈亏比至少 2:1。止损成交可能比估算更差，数量仍需按交易所规格核对。</p>
-      </details>
-      <div class="cards" id="cards"></div>
-      <div class="plans-footer"><p>仅供研究。策略优势尚未验证，不提供实盘准入或自动下单。</p><button type="button" class="text-btn" data-open-review>复核与判断记录<svg aria-hidden="true"><use href="/vendor/lucide.svg#arrow-up-right"></use></svg></button></div>
-      <details class="plan-context"><summary>预案的测算与使用边界</summary><p class="plans__note">预案由已收盘结构位推导；15m 只确认时机，1H / 4H 决定日内结构。数量与净盈亏比计入上述成本，按入场中值测算，实际成交后须重算。硬止损是入场后的边界，不等于等待触发时的取消线。现有回测未证明统计优势，新增规则尚未独立验证。</p></details>
-      <div class="valid" id="valid" hidden></div>
     </section>
 
     <section class="why" aria-labelledby="why-h">
@@ -217,7 +238,7 @@
         <div class="statesbox"><h3>状态矩阵</h3><div id="states" class="states"></div></div>
       </div>
     </details>
-    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.5.0</span></footer>
+    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.6.0</span></footer>
   </main>
   </div>
 

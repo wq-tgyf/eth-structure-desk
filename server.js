@@ -703,8 +703,31 @@ function serveStatic(res, urlPath) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+function sendRequestError(res, status, message) {
+  // Once headers are sent, changing the status is impossible. Destroy only
+  // that response/socket instead of letting an exception escape the handler.
+  if (res.headersSent || res.destroyed) {
+    if (!res.destroyed) res.destroy();
+    return;
+  }
+  try {
+    sendJson(res, status, { ok: false, error: message });
+  } catch {
+    res.destroy();
+  }
+}
+
+async function handleRequest(req, res) {
+  let url;
+  try {
+    // Host is untrusted and may be malformed. It is not needed for routing;
+    // use a fixed base so request-target parsing cannot depend on it.
+    url = new URL(req.url || '/', 'http://127.0.0.1');
+  } catch {
+    sendRequestError(res, 400, 'invalid request URL');
+    return;
+  }
+
   try {
     if (url.pathname === '/api/quote') {
       const quote = await buildQuote();
@@ -729,7 +752,28 @@ const server = http.createServer(async (req, res) => {
     }
     serveStatic(res, url.pathname);
   } catch (err) {
-    sendJson(res, 500, { ok: false, error: err.message });
+    sendRequestError(res, 500, err.message);
+  }
+}
+
+const server = http.createServer((req, res) => {
+  // The async handler is intentionally wrapped at the connection boundary;
+  // a rejected request promise must never become an unhandled rejection.
+  handleRequest(req, res).catch(err => {
+    sendRequestError(res, 500, err && err.message ? err.message : 'internal request error');
+  });
+});
+
+server.on('clientError', (err, socket) => {
+  if (socket.destroyed) return;
+  try {
+    if (socket.writable) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    } else {
+      socket.destroy();
+    }
+  } catch {
+    socket.destroy();
   }
 });
 

@@ -6,6 +6,22 @@ const { once } = require('node:events');
 const net = require('node:net');
 const path = require('node:path');
 
+function rawHttpRequest(port, payload) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    let response = '';
+    socket.setTimeout(3000);
+    socket.on('connect', () => socket.write(payload));
+    socket.on('data', chunk => { response += chunk.toString('latin1'); });
+    socket.on('end', () => resolve(response));
+    socket.on('timeout', () => {
+      socket.destroy();
+      reject(new Error(`Raw HTTP request timed out: ${JSON.stringify(payload)}`));
+    });
+    socket.on('error', reject);
+  });
+}
+
 test('local HTTP serves the dashboard and health without exposing project files', { timeout: 15000 }, async () => {
   const probe = net.createServer();
   probe.listen(0, '127.0.0.1');
@@ -63,6 +79,33 @@ test('local HTTP serves the dashboard and health without exposing project files'
       const response = await fetch(base + url, { signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 404, url);
     }
+
+    for (const host of ['[', 'bad host', 'example.com:bad-port', '']) {
+      const response = await rawHttpRequest(
+        port,
+        `GET /api/health HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
+      );
+      assert.match(response, /^HTTP\/1\.1 200 /, `Host: ${JSON.stringify(host)}`);
+      assert.match(response, /"ok":true/, `Host: ${JSON.stringify(host)}`);
+      assert.equal(child.exitCode, null, `Host ${JSON.stringify(host)} must not terminate the server`);
+    }
+
+    const absoluteTarget = await rawHttpRequest(
+      port,
+      'GET http://example.invalid/api/health?x=1 HTTP/1.1\r\nHost: [\r\nConnection: close\r\n\r\n',
+    );
+    assert.match(absoluteTarget, /^HTTP\/1\.1 200 /);
+    assert.match(absoluteTarget, /"ok":true/);
+
+    const invalidTarget = await rawHttpRequest(
+      port,
+      'GET http://[::1 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n',
+    );
+    assert.match(invalidTarget, /^HTTP\/1\.1 400 /);
+    assert.equal(child.exitCode, null, 'invalid request target must not terminate the server');
+
+    const healthAfterMalformedHost = await fetch(base + '/api/health', { signal: AbortSignal.timeout(3000) });
+    assert.equal(healthAfterMalformedHost.status, 200);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const stopped = once(child, 'exit');

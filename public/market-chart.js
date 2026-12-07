@@ -3,7 +3,8 @@ window.MarketChart = (() => {
   const $ = s => document.querySelector(s);
   const container = $('#marketChart');
   let chart, series, priceLine, snapshot, quote, timeframe = '1H', lastData = '', controller, loading = false;
-  let lastFetched = 0, bars = [], levels = [], levelSignature = '', themeSignature = '';
+  let lastFetched = 0, bars = [], levels = [], planLines = [], levelSignature = '', planSignature = '', themeSignature = '';
+  let selectedPlan = null, lockedPlan = null;
 
   const FALLBACK_THEME = Object.freeze({
     surface: '#1a1a1d',
@@ -169,8 +170,11 @@ window.MarketChart = (() => {
     } finally { if (controller === request) loading = false; }
   }
   function render(d) {
-    if (!d || !ensure()) return false;
-    snapshot = d; colours();
+    if (!d) return false;
+    snapshot = d;
+    const dock = $('#chartDetail');
+    if (!dock || !dock.open || !ensure()) return false;
+    colours();
     if (timeframe === '1H') {
       setBars(d.ohlc1h);
       $('#marketChartStatus').textContent = `1H 视图 · ${time(d.source.fetchedAt)} 检查`;
@@ -186,7 +190,32 @@ window.MarketChart = (() => {
       levelSignature = key;
     }
     if (quote) quoteLine(quote);
+    paintPlanRange();
     return true;
+  }
+  function planRange(plan, locked) {
+    selectedPlan = plan || null;
+    lockedPlan = locked || null;
+    paintPlanRange();
+  }
+  function paintPlanRange() {
+    if (!series) return;
+    const sources = [];
+    if (lockedPlan) sources.push({ plan: lockedPlan, prefix: '锁定', style: LightweightCharts.LineStyle.Dashed });
+    if (selectedPlan) sources.push({ plan: selectedPlan, prefix: lockedPlan ? '当前' : '预案', style: LightweightCharts.LineStyle.Dotted });
+    const spec = sources.flatMap(({ plan, prefix, style }) => [
+      { price: plan.entryLow, title: `${prefix}区间下沿`, style },
+      ...(plan.entryHigh !== plan.entryLow ? [{ price: plan.entryHigh, title: `${prefix}区间上沿`, style }] : []),
+    ]).filter(item => Number.isFinite(item.price));
+    const signature = JSON.stringify(spec);
+    if (signature === planSignature) return;
+    planLines.forEach(line => series.removePriceLine(line));
+    const color = alpha(readTheme().ink3, 0.8);
+    planLines = spec.map(item => series.createPriceLine({
+      price: item.price, color, lineWidth: 1, lineStyle: item.style,
+      axisLabelVisible: true, title: item.title,
+    }));
+    planSignature = signature;
   }
   document.querySelectorAll('[data-market-tf]').forEach(button => button.addEventListener('click', () => {
     if (!snapshot || !ensure()) return;
@@ -204,5 +233,5 @@ window.MarketChart = (() => {
   const themeObserver = new MutationObserver(colours);
   themeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-upcolor', 'data-theme'] });
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  return { render, quote: quoteLine };
+  return { render, quote: quoteLine, planRange };
 })();

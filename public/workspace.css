@@ -11,6 +11,7 @@
   --surface: #1a1a1d;
   --surface-2: #202024;
   --surface-3: #28282d;
+  --surface-primary: #1c1b19;
   --elevated: #232327;
 
   --ink: #f5f5f7;
@@ -535,7 +536,7 @@ canvas#mini { width: 100%; height: 150px; }
 .card:hover { border-color: var(--line-strong); }
 .card--primary, .card--primary:hover {
   border-color: var(--accent-line);
-  background: #1c1b19;
+  background: var(--surface-primary);
 }
 .card::before, .position::before { display: none; }
 .card.has-pointer, .position.has-pointer { box-shadow: none; border-color: var(--line-strong); }
@@ -882,6 +883,7 @@ main.is-stale { opacity: .55; saturate: .5; }
   --surface: #ffffff;
   --surface-2: #f0f0f3;
   --surface-3: #e7e7ec;
+  --surface-primary: #fdfaf4;
   --elevated: #ffffff;
   --ink: #1c1c1e;
   --ink-2: #4a4a50;
@@ -933,7 +935,6 @@ main.is-stale { opacity: .55; saturate: .5; }
 :root[data-theme="light"] .btn--primary:hover { background: var(--accent-strong); }
 :root[data-theme="light"] .card--primary .card__take,
 :root[data-theme="light"] .card--primary .card__take:hover { background: var(--accent); border-color: var(--accent); color: #fffaf0; }
-:root[data-theme="light"] .card--primary,
 :root[data-theme="light"] .position--live { background: #fdfaf4; }
 :root[data-theme="light"] .card__size { background: rgba(0,0,0,.035); }
 :root[data-theme="light"] .chart-segments,
@@ -1228,4 +1229,386 @@ main.is-stale { opacity: .55; saturate: .5; }
   .workspace-nav a[aria-current], .tfbtn--on, .chart-segments button[aria-pressed="true"] { outline: 2px solid Highlight; }
   .verdict, .card, .preflight, .position, .why, .detail { border: 1px solid CanvasText; }
   .card__side, .chip { border: 1px solid currentColor; }
+}
+
+/* ══ v0.6 桌面首屏：状态 → 关键位 → A/B/C 预案 同屏 ═══════════════
+   目标：1366×768 下，不滚动即可读完「当前状态 / 关键位 / 三份预案」，
+   图表默认收成一条预览，点开才占主空间。 */
+
+/* 页头压成单行，不占用首屏高度 */
+.desk-head { display: flex; align-items: center; gap: 16px; min-height: 34px; }
+.desk-head__id { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.desk-head .page-heading__kicker { margin: 0; }
+.desk-head__title { font-size: 19px; font-weight: 650; line-height: 1.2; letter-spacing: -.03em; white-space: nowrap; }
+.desk-head__sub { margin: 0; color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-head__cta { flex: none; margin-left: auto; }
+
+/* 状态条：24h 数据 + 结构时间 + 支撑阻力，合并为一行六格 */
+.status-row {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, .85fr) minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, .9fr) minmax(0, .9fr);
+  align-items: center;
+  padding: 7px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.status-row > .market-strip,
+.status-row > .key-levels { display: contents; }
+.status-row .market-strip > div,
+.status-row .key-levels > div {
+  display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  padding: 0 14px; border-left: 1px solid var(--line-2);
+}
+.status-row .market-strip > div:first-child { padding-left: 0; border-left: 0; }
+.status-row .market-strip span,
+.status-row .key-levels span { color: var(--ink-3); font-size: 10.5px; white-space: nowrap; }
+.status-row .market-strip span em { font-style: normal; color: var(--ink-4); }
+.status-row .market-strip b,
+.status-row .key-levels b {
+  color: var(--ink); font-family: var(--mono); font-size: 13px; font-weight: 550;
+  letter-spacing: -.015em; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.status-row .key-levels > div:first-child b { color: var(--bear); }
+.status-row .key-levels > div:last-child b { color: var(--bull); }
+.status-row .market-strip > .structure-status {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px; align-items: baseline;
+}
+.status-row .structure-status > span { grid-area: 1 / 1; }
+.status-row .structure-status > small {
+  grid-area: 1 / 2; position: static; margin: 0; padding: 0;
+  background: none; color: var(--ink-4); font-size: 10px;
+}
+.status-row .structure-status > b { grid-area: 2 / 1 / 3 / -1; }
+
+/* 判断区：结论与下一步左右并排，不再撑到 430px 高 */
+@media (min-width: 1025px) {
+  .verdict {
+    grid-template-columns: minmax(0, 1fr) minmax(228px, .32fr);
+    grid-template-rows: auto;
+    gap: 0 24px;
+    align-items: center;
+    min-height: 0;
+    padding: 9px 18px;
+    border-radius: var(--radius);
+  }
+  .verdict__body .eyebrow { margin-bottom: 2px; }
+  .verdict__headline { max-width: 44ch; font-size: clamp(17px, 1.35vw, 20px); line-height: 1.24; }
+  .verdict__sub { max-width: 74ch; margin-top: 3px; font-size: 11px; line-height: 1.5; }
+  .lights { flex-direction: row; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; }
+  .light { font-size: 10.5px; }
+  .verdict__todo { grid-column: 2; grid-row: 1; align-self: center; margin: 0; padding: 7px 11px; }
+  .verdict__todo-label { margin-bottom: 2px; font-size: 10px; }
+  .todo { font-size: 11px; line-height: 1.5; }
+}
+
+/* 图表坞：默认收起成一条预览，点开在同页展开 */
+.chart-dock {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.chart-dock__bar { display: flex; align-items: center; gap: 14px; min-height: 40px; padding: 0 16px; color: var(--ink-2); }
+.chart-dock__bar:hover { background: rgba(255, 255, 255, .03); }
+.chart-dock__title { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 11.5px; font-weight: 550; white-space: nowrap; }
+.chart-dock__title svg { width: 14px; height: 14px; color: var(--ink-3); }
+/* 30px 是 app.js 绘制预览图的最小高度，低于它预览会留白 */
+.chart-dock__bar canvas#mini { flex: 1 1 auto; min-width: 0; width: 100%; height: 30px; }
+.chart-dock__action {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto;
+  color: var(--accent); font-size: 11.5px; font-weight: 550; white-space: nowrap;
+}
+.chart-dock__action svg { width: 14px; height: 14px; transition: transform 160ms var(--ease); }
+.chart-dock[open] .chart-dock__action svg { transform: rotate(180deg); }
+.chart-dock[open] .chart-dock__bar { border-bottom: 1px solid var(--line-2); }
+.chart-dock__body { margin: 0; padding: 14px 18px 12px; }
+
+.plans__head .section-heading { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; }
+.plans__head .section-sub { margin: 0; }
+
+.plans .sizing { gap: 10px; }
+.plans .sizing label { flex-direction: row; align-items: center; gap: 6px; font-size: 10.5px; }
+.plans .sizing input { width: 108px; min-height: 30px; }
+.plans .research-meta {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 12px;
+  padding: 4px 10px; font-size: 10.5px; line-height: 1.45; overflow: hidden;
+}
+.plans .research-meta > * { min-width: 0; }
+.plans .research-meta p { margin: 0; }
+.plans .research-meta__summary { flex: 1 1 auto; flex-wrap: nowrap; overflow: hidden; }
+.plans .research-meta__summary p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plans .research-meta__summary p:first-child { flex-wrap: nowrap; overflow: hidden; }
+.plans .research-meta #researchQuality { flex: none; white-space: nowrap; }
+.plans .research-meta details { flex: none; margin: 0; }
+.plans .research-meta summary { min-height: 0; font-size: 10.5px; white-space: nowrap; }
+.plans .cost-settings { font-size: 10.5px; }
+.plans .cost-settings > summary { min-height: 24px; }
+.plans .plan-notify { min-height: 24px; font-size: 10.5px; }
+
+/* 预案卡：三卡并排，纵向压到首屏可完整读完 */
+.plans .cards { gap: 12px; }
+.plans .card { gap: 7px; padding: 12px 14px; border-radius: var(--radius); }
+.plans .card__top { gap: 8px; align-items: flex-start; }
+.plans .card__tag { display: inline; font-size: 10px; }
+.plans .card__id { margin-left: 6px; font-size: 10px; }
+.plans .card__name { margin-top: 2px; font-size: 15px; line-height: 1.25; }
+.plans .card__rows { gap: 4px; min-height: 0; }
+.plans .card__rows > .row:nth-child(3) { min-height: 0; }
+.plans .row { grid-template-columns: 52px minmax(0, 1fr); }
+.plans .row dt { font-size: 10.5px; }
+.plans .row dd { font-size: 11.5px; }
+.plans .row--big dd { font-size: 17px; line-height: 1.15; }
+.plans .card__size {
+  flex-direction: row; flex-wrap: nowrap; gap: 2px 10px;
+  min-height: 0; padding: 3px 8px; font-size: 9.5px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.plans .card__confirmation { font-size: 10px; line-height: 1.4; }
+.plans .card__conditions > summary { min-height: 22px; font-size: 10.5px; }
+.plans .card__actions { display: flex; gap: 6px; }
+.plans .card__actions > button { min-height: 28px; font-size: 11.5px; }
+
+/* 条件未确认时收起复核入口；由 app.js 把 data-review-gate 置为 open */
+.plans[data-review-gate="closed"] .plans-footer [data-open-review] { display: none; }
+
+@media (min-width: 1025px) {
+  :root { --tape-h: 56px; }
+  .tape { padding: 8px 36px; gap: 22px; }
+  .tape__px { font-size: 23px; }
+  main { gap: 12px; padding-top: 14px; }
+}
+@media (max-width: 1024px) {
+  .desk-head { flex-wrap: wrap; row-gap: 4px; }
+  .status-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
+  .status-row .market-strip > div:nth-child(odd),
+  .status-row .key-levels > div:nth-child(odd) { padding-left: 0; border-left: 0; }
+}
+
+
+/* ══ 关键位来源：单行省略，悬停看全文 ═══════════════════════════
+   阻力/支撑的数值后面会跟一串来源（如「4H 摆动低 / 1H 结构」），
+   窄列下必须截断，否则会顶掉旁边的格子。 */
+.status-row .key-levels > div { position: relative; min-height: 34px; }
+.status-row .key-levels > div > b {
+  max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.status-row .key-levels > div:hover > b,
+.status-row .key-levels > div:focus-within > b {
+  position: absolute; top: calc(100% + 5px); left: 0; right: auto; z-index: 40;
+  max-width: 46ch; padding: 6px 10px;
+  white-space: normal; overflow: visible;
+  background: var(--surface-2); color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: 9px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .42);
+  font-size: 11.5px; line-height: 1.55;
+}
+.status-row .key-levels > div:last-child:hover > b,
+.status-row .key-levels > div:last-child:focus-within > b { left: auto; right: 0; }
+.status-row .key-levels > div:hover { cursor: help; }
+
+/* ══ 关注态、点位对照与状态提示 ═══════════════════════════════ */
+.focus-state {
+  display: block; min-width: 0;
+  padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: var(--surface-2);
+  color: var(--ink-3); font-size: 10.5px; line-height: 1.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.focus-state[data-state="observe"] { color: var(--wait); border-color: rgba(var(--wait-rgb), .36); background: rgba(var(--wait-rgb), .08); }
+.focus-state[data-state="confirmed"] { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.focus-state[data-state="expired"] { color: var(--ink-4); border-style: dashed; }
+.focus-state[data-state="unknown"] { color: var(--ink-4); border-style: dashed; }
+
+.plan-points {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+  color: var(--ink-3); font-family: var(--mono);
+  font-size: 10.5px; font-variant-numeric: tabular-nums;
+}
+.plan-points > span { white-space: nowrap; }
+.plan-points > span + span { color: var(--accent); }
+
+.plan-hint {
+  min-height: 22px; padding: 1px 9px;
+  border: 1px solid var(--accent-line); border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+  font: inherit; font-family: var(--ui); font-size: 10.5px; font-weight: 550;
+  white-space: nowrap; transition: background-color 140ms ease, color 140ms ease;
+}
+.plan-hint:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+.plan-toast {
+  position: fixed; z-index: 60;
+  top: calc(var(--tape-h) + 12px); right: 20px;
+  max-width: min(420px, calc(100vw - 40px));
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--accent-line); border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--ink-2);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .42);
+  font-size: 11.5px; line-height: 1.55;
+}
+.plan-toast[hidden] { display: none; }
+/* 浮层只做出现/消失，不做动画；减少动态时显式关掉任何过渡 */
+@media (prefers-reduced-motion: reduce) {
+  .plan-toast { transition: none; animation: none; }
+}
+
+/* 卡片状态：选中 / 已锁定 / 状态刚变化 */
+.card--selected { border-color: var(--accent-line); }
+.card--selected::after {
+  content: ""; position: absolute; inset: 14px auto 14px 0;
+  width: 3px; border-radius: 0 3px 3px 0; background: var(--accent);
+}
+.card--locked { border-style: dashed; border-color: var(--accent-line); }
+.card--locked.card--selected::after { background: var(--accent-strong); }
+.card--status-change { animation: card-flash 900ms var(--ease); }
+@keyframes card-flash {
+  0% { background-color: rgba(var(--wait-rgb), .15); border-color: rgba(var(--wait-rgb), .52); }
+  100% { background-color: var(--surface); border-color: var(--line); }
+}
+.card--primary.card--status-change { animation-name: card-flash-primary; }
+@keyframes card-flash-primary {
+  0% { background-color: rgba(var(--wait-rgb), .18); border-color: rgba(var(--wait-rgb), .55); }
+  100% { background-color: var(--surface-primary); border-color: var(--accent-line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card--status-change { animation: none; outline: 1px solid rgba(var(--wait-rgb), .55); outline-offset: -1px; }
+}
+
+/* main.is-stale 上的 filter 会为 position:fixed 后代创建包含块，
+   使 .plan-toast 随页面滚动而不是钉在视口。变哑效果已由 opacity 承担，
+   这里去掉 filter，保留降级观感。 */
+main.is-stale { filter: none; }
+/* 断线横幅占住报价带下方约 58px；此时把浮层下移，避免被横幅盖住。
+   （main.is-stale 的 opacity 会让 main 形成层叠上下文，浮层无法越过横幅。） */
+body.is-stale .plan-toast { top: calc(var(--tape-h) + 74px); }
+
+/* 预案区纵向顺序：标题 → 当前关注 → 锁定点位对照 → 三卡 → 数据核验 → 设置。
+   关注态与点位对照必须落在三卡上方，才能在 1366×768 首屏扫到；
+   数据核验属于溯源信息，让到卡片之后，腾出的高度还给三卡。 */
+@media (min-width: 1025px) {
+  main { gap: 8px; padding-top: 12px; }
+  .status-row { padding-top: 7px; padding-bottom: 7px; }
+  .verdict { padding-top: 12px; padding-bottom: 12px; }
+  .chart-dock__bar { min-height: 36px; }
+
+  .plans {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 6px;
+  }
+  .plans > .plans__head { grid-column: 1 / -1; grid-row: 1; margin-bottom: 0; }
+  /* 关注态独占一行：不再与数据核验抢宽度，避免「已锁定 / 已到期」被截掉 */
+  .plans > .focus-state { grid-column: 1 / -1; grid-row: 2; max-width: none; justify-self: start; }
+  .plans > .plan-points { grid-column: 1 / -1; grid-row: 3; min-width: 0; min-height: 18px; flex-wrap: nowrap; overflow: hidden; }
+  .plans > .plan-points > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .plans > .cards { grid-column: 1 / -1; grid-row: 4; }
+  .plans > .research-meta { grid-column: 1 / -1; grid-row: 5; margin: 0; padding: 4px 8px; }
+  .plans > .cost-settings { grid-column: 1; grid-row: 6; margin: 0; }
+  .plans > .plan-notify { grid-column: 2; grid-row: 6; margin: 0; justify-self: end; }
+  .plans > .plans-footer { grid-column: 1 / -1; grid-row: 7; margin-top: 0; }
+  .plans > .plan-context { grid-column: 1 / -1; grid-row: 8; }
+  .plans > .valid { grid-column: 1 / -1; grid-row: 9; }
+
+  .plans .cards { gap: 8px; }
+  .plans .card { gap: 5px; padding: 10px 12px; }
+}
+
+/* 桌面告警行：两类告警并发时并排，避免把三张预案卡挤出首屏。 */
+.notice-stack { display: contents; }
+@media (min-width: 1025px) {
+  .stale { padding: 4px 10px; line-height: 1.4; }
+  .stale .btn { min-height: 28px; padding: 0 9px; font-size: 10.5px; }
+  .banner { padding: 7px 11px; line-height: 1.45; }
+  body.is-stale main { gap: 4px; }
+
+  .notice-stack--combined {
+    position: sticky; top: var(--tape-h); z-index: 15;
+    display: flex; align-items: stretch; gap: 8px;
+    margin: 0 36px;
+  }
+  .notice-stack--combined .stale {
+    position: static; top: auto; z-index: auto;
+    flex: 1 1 56%; min-width: 0; margin: 0; gap: 8px;
+    padding: 4px 10px; white-space: nowrap;
+  }
+  .notice-stack--combined .stale > b { white-space: nowrap; }
+  .notice-stack--combined .stale > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notice-stack--combined .banner {
+    flex: 0 1 44%; width: auto; max-width: 44%; min-width: 0;
+    margin: 0; padding: 5px 10px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    line-height: 1.4;
+  }
+}
+@media (min-width: 1025px) and (max-width: 1280px) {
+  .notice-stack--combined { margin-left: 28px; margin-right: 28px; }
+}
+
+/* 125% 缩放常见地落在约 1093×614 CSS 像素：保留桌面三卡同屏，压缩非决策信息。 */
+@media screen and (min-width: 1025px) and (max-width: 1200px) and (max-height: 700px) {
+  .tape { padding-top: 5px; padding-bottom: 5px; }
+  main { gap: 4px; padding-top: 6px; }
+  .desk-head { min-height: 22px; }
+  .desk-head__title { font-size: 18px; line-height: 1.1; }
+
+  .status-row { padding-top: 3px; padding-bottom: 3px; }
+  .status-row .market-strip > div,
+  .status-row .key-levels > div { min-height: 27px; }
+  .status-row .market-strip span,
+  .status-row .key-levels span { font-size: 9px; }
+  .status-row .market-strip b,
+  .status-row .key-levels b { font-size: 10.5px; }
+
+  .verdict { gap: 0 12px; padding: 8px 12px; }
+  .verdict__eyebrow { margin-bottom: 1px; font-size: 9.5px; }
+  .verdict__headline { font-size: 16px; line-height: 1.15; }
+  .verdict__sub { display: none; }
+  .lights { gap: 2px 9px; margin-top: 3px; }
+  .light { font-size: 9px; }
+  .verdict__todo { padding: 5px 8px; }
+  .verdict__todo-label { margin-bottom: 1px; font-size: 9px; }
+  .todo { font-size: 10px; line-height: 1.35; }
+
+  .chart-dock__bar { min-height: 30px; gap: 8px; padding-right: 10px; padding-left: 10px; }
+  .chart-dock__bar canvas#mini { height: 22px; }
+
+  .plans { row-gap: 3px; }
+  .plans__head { gap: 8px; }
+  .plans__head .section-heading { gap: 6px; }
+  .plans__head .section-heading h2 { font-size: 17px; }
+  .plans__head .section-sub { display: none; }
+  .plans .sizing { gap: 6px; }
+  .plans .sizing label { gap: 4px; font-size: 9px; }
+  .plans .sizing input { width: 78px; min-height: 25px; }
+  .focus-state { padding: 2px 8px; font-size: 9.5px; }
+  .plan-points { font-size: 9px; }
+
+  .plans .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .plans .card,
+  .plans .card--primary { grid-column: auto; gap: 3px; padding: 7px 8px; }
+  .plans .card__top { gap: 4px; }
+  .plans .card__tag,
+  .plans .card__id { font-size: 9px; }
+  .plans .card__id { margin-left: 3px; }
+  .plans .card__name { margin-top: 1px; font-size: 13px; line-height: 1.1; }
+  .plans .card__side { padding: 3px 6px; font-size: 9px; }
+  .plans .card__rows { gap: 2px; }
+  .plans .row { grid-template-columns: 34px minmax(0, 1fr); }
+  .plans .row dt { font-size: 9px; }
+  .plans .row dd { font-size: 10px; line-height: 1.15; }
+  .plans .row--big dd { font-size: 14px; line-height: 1.1; }
+  .plans .row dd[data-f="targets"] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plans .card__size { max-height: 12px; min-height: 0; gap: 4px; padding: 0; overflow: hidden; font-size: 8px; line-height: 1.2; }
+  .plans .card__size > span { white-space: nowrap; }
+  .plans .card__confirmation { overflow: hidden; font-size: 9px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+  .plans .card__conditions > summary { min-height: 17px; font-size: 9px; }
+  .plans .card__actions { gap: 4px; }
+  .plans .card__actions > button { min-height: 24px; padding: 0 7px; font-size: 10px; }
 }

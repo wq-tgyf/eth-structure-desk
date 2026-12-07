@@ -69,6 +69,7 @@ test('market-chart 读取 CSS 变量，涨跌反转与主题变化只更新选�
   const body = { dataset: { upcolor: 'green' } };
   const documentElement = {};
   const elements = {
+    '#chartDetail': { open: true },
     '#marketChart': { hidden: false },
     '#chartValues': { textContent: '' },
     '#marketChartStatus': { textContent: '' },

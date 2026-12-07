@@ -134,7 +134,7 @@ async function poll() {
 }
 
 /**
- * 断线降级：保留屏幕上的数字（用户还在读），但整页变哑并挂出「已过期 · 暂停下单」。
+ * 断线降级：保留屏幕上的数字（用户还在读），但整页变哑并挂出「已过期 · 暂停判读」。
  * 只是变灰不够——交易场景需要一句明确的话。
  */
 function setStale(on) {
@@ -146,10 +146,12 @@ function setStale(on) {
   const meta = $('#staleMeta');
   if (meta) {
     meta.innerHTML = lastOkAt
-      ? `最后更新 <b>${new Date(lastOkAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</b> · 暂停下单，等待重连`
-      : '还没有成功拉取过数据 · 暂停下单，等待重连';
+      ? `最后更新 <b>${new Date(lastOkAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</b> · 暂停判读，等待重连`
+      : '还没有成功拉取过数据 · 暂停判读，等待重连';
+    meta.title = meta.textContent;
   }
   document.body.classList.toggle('is-stale', on);
+  syncNoticeStack();
 }
 
 function live(on, ts, msg) {
@@ -166,12 +168,26 @@ function banner(errors, fatal) {
     : fatal
       ? `实时数据暂不可用：${errors.join(' / ')}${data ? '　当前显示上次成功的数据' : '　正在等待重试'}`
       : '部分背景数据仍在加载或暂不可用：' + errors.join(' / ') + '；行情、结构与预案不受影响。';
-  if (msg === bannerMsg) return;
+  if (msg === bannerMsg) {
+    syncNoticeStack();
+    return;
+  }
   bannerMsg = msg;
   el.hidden = !msg;
   el.textContent = msg;
+  el.title = msg;
   if (fatal) el.dataset.fatal = '1';
   else delete el.dataset.fatal;
+  syncNoticeStack();
+}
+
+function syncNoticeStack() {
+  const stack = $('#noticeStack');
+  const stale = $('#stale');
+  const background = $('#banner');
+  if (stack && stale && background) {
+    stack.classList.toggle('notice-stack--combined', !stale.hidden && !background.hidden);
+  }
 }
 
 /* ────────────────────────── 图表颜色（暖色石墨主题） ────────────────────────── */
@@ -361,6 +377,7 @@ function render(d) {
 
   renderVerdict(d);
   drawMini();
+  renderMarketLevels(d);
   const monitorData = latestQuote && QuoteState.accept(null, latestQuote) ? { ...d, price: latestQuote.price } : d;
   renderPosition(monitorData);
   renderPlans(d);
@@ -380,6 +397,14 @@ function render(d) {
     renderStates(d);
     drawChart();
   }
+}
+
+function renderMarketLevels(d) {
+  const nearest = d.nearest || {};
+  const resistance = nearest.res;
+  const support = nearest.sup;
+  setText($('#marketResistance'), resistance ? `${nf(resistance.price)} · ${(resistance.sources || []).join(' / ')}` : '暂无附近阻力');
+  setText($('#marketSupport'), support ? `${nf(support.price)} · ${(support.sources || []).join(' / ')}` : '暂无附近支撑');
 }
 
 /* ────────────────────────── 决策卡 ────────────────────────── */
@@ -431,6 +456,27 @@ function renderVerdict(d) {
 /* ────────────────────────── 下单清单 ────────────────────────── */
 // 与卡片一一对应的可执行参数，供「采用方案」读取（每轮渲染刷新）
 let currentPlans = [];
+const DESK_PLAN_KEY = 'ethDeskPlanV1';
+const PLAN_EVENT_KEY = 'ethDeskPlanEventsV1';
+let deskPlanState = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DESK_PLAN_KEY) || 'null');
+    if (saved && ['A', 'B', 'C'].includes(saved.id)) return saved;
+  } catch { /* use the current recommendation */ }
+  return { id: null, locked: false, snapshot: null };
+})();
+let planStates = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PLAN_EVENT_KEY) || '{}');
+    return saved && typeof saved === 'object' ? saved : {};
+  } catch { return {}; }
+})();
+let planStatusBaseline = false;
+let hasPlanStatusHistory = Object.keys(planStates).length > 0;
+let currentSelectedPlan = null;
+const PLAN_NOTIFY_KEY = 'ethDeskPlanNotifyV1';
+let planNotificationsEnabled = localStorage.getItem(PLAN_NOTIFY_KEY) === 'true';
+let planToastTimer = null;
 // 卡片只建一次，之后按字段更新：5 秒一次 innerHTML 重建会丢选区、也会抖动布局
 let cardEls = [];
 let cardIds = '';
@@ -472,6 +518,7 @@ function renderPlans(d) {
       stop: Math.round(p.stop * 100) / 100,
       qty,
       range: p.entryLow !== p.entryHigh,
+      netRR: math.netRR,
     };
 
     return {
@@ -488,16 +535,210 @@ function renderPlans(d) {
       rrText: `${nf(math.netRR, 2)} : 1${math.valid && !math.meetsRR ? ' · 未达 2:1' : ''}`,
       sizeInner,
       confirmationText: p.confirmation && p.confirmation.met ? '研究条件满足，未获实盘准入' : '等待已收盘条件确认',
-      noteHtml: `触发：<span>${esc(p.trigger)}</span><br />作废：<span>${esc(p.invalidate)}</span>${p.targetBasis === 'projection' ? '<br />目标为 R 倍数投影，尚无结构位依据' : ''}`,
+      noteHtml: `触发：<span>${esc(p.trigger)}</span><br />失效条件：<span>${esc(p.invalidate)}</span>${p.targetBasis === 'projection' ? '<br />目标为 R 倍数投影，尚无结构位依据' : ''}`,
       takeLabel: `检查预案 ${id}`,
       canTake: true,
     };
   });
 
   currentPlans = adoptable;
+  updatePlanStatuses(d);
+  selectDashboardPlan(d, costInput);
+  renderSelectedPlanState();
+  views.forEach(view => {
+    const plan = currentPlans.find(item => item.id === view.id);
+    view.selected = plan && plan.id === deskPlanState.id;
+    view.locked = !!(view.selected && deskPlanState.locked);
+    const lockedExpired = view.selected && deskPlanState.locked && deskPlanState.snapshot &&
+      Number.isFinite(deskPlanState.snapshot.validUntil) && Date.now() >= deskPlanState.snapshot.validUntil;
+    view.status = lockedExpired ? 'expired' : planStatus(plan, d);
+    view.canTake = !!(view.selected && view.status === 'confirmed' && isFreshReview(d) && !lockedExpired);
+    view.takeLabel = '复核';
+    view.confirmationText = ({ waiting: '等待条件确认', observe: '已进入观察区间', confirmed: '研究条件满足，等待人工复核', expired: '点位已到期，原点位保留', unknown: '数据待核验，状态暂不更新' })[view.status];
+    view.watchLabel = view.selected ? (view.locked ? '已锁定 · 解锁' : '当前关注 · 锁定') : `关注预案 ${view.id}`;
+  });
   paintCards(views);
+  $('#plans').dataset.reviewGate = views.some(view => view.selected && view.canTake) ? 'open' : 'closed';
+  renderFocusState(d);
   renderDrift();
   PlanReview.render(d, currentPlans);
+}
+
+function planStatus(plan, snapshot) {
+  if (!plan || !isFreshReview(snapshot)) return 'unknown';
+  if (!Number.isFinite(plan.validUntil) || Date.now() >= plan.validUntil) return 'expired';
+  if (plan.confirmation && plan.confirmation.met) return 'confirmed';
+  const inside = snapshot.price.last >= plan.entryLow && snapshot.price.last <= plan.entryHigh;
+  return inside ? 'observe' : 'waiting';
+}
+
+function isFreshReview(snapshot) {
+  const quoteAt = snapshot && snapshot.review && snapshot.review.quality && snapshot.review.quality.quoteAt;
+  const age = Number.isFinite(quoteAt) ? Date.now() - quoteAt : Infinity;
+  return !!(snapshot && snapshot.review && snapshot.review.quality && snapshot.review.quality.ready && age <= 30000 && age >= -5000);
+}
+
+function planSnapshot(plan, now = Date.now()) {
+  const frames = data && data.review && data.review.quality && data.review.quality.frames || {};
+  const sourceTimes = Object.values(frames).map(frame => frame && frame.lastClosedAt).filter(Number.isFinite);
+  return {
+    id: plan.id,
+    name: plan.name,
+    tag: plan.tag,
+    side: plan.side,
+    entryLow: plan.entryLow,
+    entryHigh: plan.entryHigh,
+    stop: plan.stop,
+    targets: [...(plan.targets || [])],
+    netRR: plan.netRR,
+    validUntil: plan.validUntil,
+    status: data ? planStatus(plan, data) : 'unknown',
+    lockedAt: now,
+    sourceAt: sourceTimes.length ? Math.max(...sourceTimes) : data && data.review && data.review.quality.quoteAt,
+  };
+}
+
+function persistDeskPlanState() {
+  try { localStorage.setItem(DESK_PLAN_KEY, JSON.stringify(deskPlanState)); } catch { /* keep current-page selection */ }
+}
+
+function updatePlanStatuses(snapshot) {
+  if (!isFreshReview(snapshot) || (document.hidden && !planNotificationsEnabled)) return;
+  let changed = false;
+  const changedPlanIds = [];
+  for (const plan of currentPlans) {
+    const status = planStatus(plan, snapshot);
+    const previous = planStates[plan.id];
+    if (!previous || previous.status !== status) {
+      const candleAt = snapshot.review.quality.frames && snapshot.review.quality.frames.m15 && snapshot.review.quality.frames.m15.lastClosedAt;
+      const frameTimes = Object.values(snapshot.review.quality.frames || {}).map(frame => frame && frame.lastClosedAt).filter(Number.isFinite);
+      const eventAt = frameTimes.length ? Math.max(...frameTimes) : Number.isFinite(candleAt) ? candleAt : snapshot.review.quality.quoteAt;
+      planStates[plan.id] = { status, changedAt: planStatusBaseline || hasPlanStatusHistory ? Date.now() : 0, eventAt };
+      changed = true;
+      if (planStatusBaseline) {
+        changedPlanIds.push(plan.id);
+        if (status === 'confirmed' && previous) notifyPlanTransition(plan, status, eventAt);
+      }
+    }
+  }
+  if (!planStatusBaseline) {
+    planStatusBaseline = true;
+    hasPlanStatusHistory = true;
+    try { localStorage.setItem(PLAN_EVENT_KEY, JSON.stringify(planStates)); } catch { /* status remains visible in this tab */ }
+    return;
+  }
+  if (changed) {
+    try { localStorage.setItem(PLAN_EVENT_KEY, JSON.stringify(planStates)); } catch { /* status remains visible in this tab */ }
+    for (const id of changedPlanIds) {
+      const card = document.querySelector(`.card[data-plan="${id}"]`);
+      if (!card || reduceMotion) continue;
+      card.classList.remove('card--status-change');
+      void card.offsetWidth;
+      card.classList.add('card--status-change');
+      setTimeout(() => card.classList.remove('card--status-change'), 950);
+    }
+  }
+}
+
+function notifyPlanTransition(plan, status, eventAt) {
+  if (status !== 'confirmed' || plan.id !== deskPlanState.id) return;
+  if (document.hidden && (!planNotificationsEnabled || !('Notification' in window) || Notification.permission !== 'granted')) return;
+  const key = `${plan.id}|${status}|${eventAt}`;
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem('ethDeskPlanNotifiedV1') || '[]'); } catch { /* start fresh */ }
+  if (seen.includes(key)) return;
+  seen = [...seen, key].slice(-80);
+  try { localStorage.setItem('ethDeskPlanNotifiedV1', JSON.stringify(seen)); } catch { /* show the in-page notice */ }
+  const title = `预案 ${plan.id} 条件已确认`;
+  const body = `${plan.name} · ${nf(plan.entryLow)}–${nf(plan.entryHigh)} · 请复核`;
+  if (document.hidden) {
+    try { new Notification(title, { body, tag: key }); } catch { /* browser may block notifications */ }
+  } else {
+    const toast = $('#planToast');
+    toast.textContent = `${title}：${body}`;
+    toast.hidden = false;
+    clearTimeout(planToastTimer);
+    planToastTimer = setTimeout(() => { toast.hidden = true; }, 6500);
+  }
+}
+
+function renderFocusState(snapshot) {
+  const livePlan = currentSelectedPlan;
+  const saved = deskPlanState.locked && deskPlanState.snapshot;
+  const plan = livePlan || saved;
+  const freshState = livePlan ? planStatus(livePlan, snapshot) : 'unknown';
+  const lockedExpired = !!(saved && Number.isFinite(saved.validUntil) && Date.now() >= saved.validUntil);
+  const rememberedState = plan && planStates[plan.id] && planStates[plan.id].status;
+  const state = lockedExpired ? 'expired' : !livePlan ? 'unknown' : freshState === 'unknown' ? (rememberedState || 'unknown') : freshState;
+  const labels = { waiting: '等待条件', observe: '进入观察区间', confirmed: '条件已确认', expired: '点位已到期', unknown: '状态暂不可用' };
+  const focus = $('#focusState');
+  if (!plan) {
+    focus.textContent = '等待结构数据';
+    focus.dataset.state = 'unknown';
+    $('#planPoints').textContent = '';
+    return;
+  }
+  focus.dataset.state = state;
+  const lockLabel = deskPlanState.locked ? '已锁定' : '当前关注';
+  const expiry = state === 'expired' ? ' · 保留原点位，查看新区间后再切换' : '';
+  if (!livePlan) {
+    focus.textContent = `已锁定：预案 ${plan.id} · 当前版本暂不可用 · ${lockedExpired ? '点位已到期，保留原点位' : '保留锁定快照'}`;
+  } else {
+    const stalePrefix = freshState === 'unknown' ? '数据待核验 · 状态保持 · ' : '';
+    focus.textContent = `${stalePrefix}${lockLabel}：预案 ${plan.id} · ${labels[state]}${expiry}`;
+  }
+  const current = livePlan ? planSnapshot(livePlan) : null;
+  const points = $('#planPoints');
+  const pointsChanged = saved && current && (saved.name !== current.name || saved.tag !== current.tag || saved.side !== current.side ||
+    saved.entryLow !== current.entryLow || saved.entryHigh !== current.entryHigh || saved.stop !== current.stop ||
+    saved.targets[0] !== current.targets[0] || saved.netRR !== current.netRR);
+  if (saved && pointsChanged) {
+    const lockedAt = saved.lockedAt ? clock(saved.lockedAt) : '—';
+    const sourceAt = saved.sourceAt ? clock(saved.sourceAt) : '—';
+    const compact = `锁 ${lockedAt} · 旧 ${nf(saved.entryLow)}–${nf(saved.entryHigh)} / ${nf(saved.stop)} / ${nf((saved.targets || [])[0])} / ${nf(saved.netRR, 2)}R → 新 ${nf(current.entryLow)}–${nf(current.entryHigh)} / ${nf(current.stop)} / ${nf((current.targets || [])[0])} / ${nf(current.netRR, 2)}R`;
+    const full = `锁定 ${saved.name}，K 线截止 ${sourceAt}；区间 ${nf(saved.entryLow)}–${nf(saved.entryHigh)}，止损 ${nf(saved.stop)}，首目标 ${nf((saved.targets || [])[0])}，净盈亏比 ${nf(saved.netRR, 2)}:1。当前 ${current.name}：区间 ${nf(current.entryLow)}–${nf(current.entryHigh)}，止损 ${nf(current.stop)}，首目标 ${nf((current.targets || [])[0])}，净盈亏比 ${nf(current.netRR, 2)}:1。`;
+    points.innerHTML = `<span title="${esc(full)}">${esc(compact)}</span>`;
+  } else {
+    const shown = saved || current;
+    const summary = `${saved ? `锁定快照 · ${saved.lockedAt ? `锁定 ${clock(saved.lockedAt)} · ` : ''}${saved.sourceAt ? `K 线截止 ${clock(saved.sourceAt)} · ` : ''}` : ''}区间 ${nf(shown.entryLow)}–${nf(shown.entryHigh)} · 止损 ${nf(shown.stop)} · 第一目标 ${nf((shown.targets || [])[0])} · 净盈亏比 ${nf(shown.netRR, 2)}:1${livePlan ? '' : ' · 当前版本暂不可用'}`;
+    points.innerHTML = `<span title="${esc(summary)}">${esc(summary)}</span>`;
+  }
+  const other = livePlan && currentPlans
+    .filter(item => item.id !== plan.id && planStatus(item, snapshot) !== 'expired')
+    .filter(item => planStates[item.id] && planStates[item.id].changedAt > (planStates[plan.id] && planStates[plan.id].changedAt || 0))
+    .sort((a, b) => planStates[b.id].changedAt - planStates[a.id].changedAt)[0];
+  if (other) {
+    const statusText = ({ waiting: '等待条件', observe: '进入观察区间', confirmed: '条件已确认', unknown: '数据待核验' })[planStatus(other, snapshot)];
+    points.insertAdjacentHTML('beforeend', `<button type="button" class="plan-hint" data-plan-hint="${other.id}">预案 ${other.id} ${statusText} · 查看</button>`);
+  }
+  const notifyButton = $('#planNotify');
+  notifyButton.textContent = planNotificationsEnabled ? '桌面通知已开启' : '开启桌面通知';
+  notifyButton.setAttribute('aria-pressed', String(planNotificationsEnabled));
+  notifyButton.classList.toggle('btn--on', planNotificationsEnabled);
+}
+
+function latestChangedPlan(snapshot) {
+  return currentPlans
+    .filter(plan => planStatus(plan, snapshot) !== 'expired' && planStates[plan.id] && planStates[plan.id].changedAt > 0)
+    .sort((a, b) => (planStates[b.id] && planStates[b.id].changedAt || 0) - (planStates[a.id] && planStates[a.id].changedAt || 0))[0];
+}
+
+function selectDashboardPlan(snapshot) {
+  const selected = currentPlans.find(plan => plan.id === deskPlanState.id);
+  if (deskPlanState.locked && deskPlanState.snapshot) return;
+  if (selected && planStatus(selected, snapshot) !== 'expired') return;
+  const fallback = latestChangedPlan(snapshot) || currentPlans.find(plan => plan.preferred) || currentPlans[0];
+  if (!fallback) return;
+  deskPlanState = { id: fallback.id, locked: false, snapshot: null };
+  persistDeskPlanState();
+}
+
+function renderSelectedPlanState() {
+  currentSelectedPlan = currentPlans.find(plan => plan.id === deskPlanState.id) || null;
+  if (window.MarketChart) {
+    MarketChart.planRange(currentSelectedPlan, deskPlanState.locked ? deskPlanState.snapshot : null);
+  }
+  if ($('#chartDetail').open) drawMini();
 }
 
 const setTextIf = (el, text) => {
@@ -518,15 +759,15 @@ function cardHtml(v) {
           <span class="card__side card__side--${v.sideCls}" data-f="side">${v.sideText}</span>
         </div>
         <dl class="card__rows">
-          <div class="row"><dt>进场</dt><dd data-f="entry">${v.entryText}</dd></div>
+          <div class="row"><dt>区间</dt><dd data-f="entry">${v.entryText}</dd></div>
           <div class="row row--big"><dt>止损</dt><dd data-f="stop">${v.stopHtml}</dd></div>
           <div class="row"><dt>目标</dt><dd data-f="targets">${v.tgText}</dd></div>
           <div class="row"><dt>净盈亏比</dt><dd data-f="rr">${v.rrText}</dd></div>
         </dl>
         <div class="card__size" data-f="size">${v.sizeInner}</div>
         <p class="card__confirmation" data-f="confirmation">${v.confirmationText}</p>
-        <details class="card__conditions"><summary>触发与作废条件</summary><p class="card__note" data-f="note">${v.noteHtml}</p></details>
-        <button type="button" class="card__take" data-i="${v.i}"${v.canTake ? '' : ' disabled'}>${v.takeLabel}</button>
+        <details class="card__conditions"><summary>触发与失效条件</summary><p class="card__note" data-f="note">${v.noteHtml}</p></details>
+        <div class="card__actions"><button type="button" class="card__watch" data-watch="${v.id}">${esc(v.watchLabel)}</button><button type="button" class="card__take" data-i="${v.i}"${v.canTake ? '' : ' hidden'}>${v.takeLabel}</button></div>
       </article>`;
 }
 
@@ -551,9 +792,17 @@ function updateCard(el, v) {
   const take = el.querySelector('.card__take');
   if (take) {
     take.dataset.i = String(v.i);
-    take.disabled = !v.canTake;
+    take.hidden = !v.canTake;
     setTextIf(take, v.takeLabel);
   }
+  const watch = el.querySelector('.card__watch');
+  if (watch) {
+    watch.dataset.watch = v.id;
+    watch.setAttribute('aria-pressed', String(v.selected));
+    setTextIf(watch, v.watchLabel);
+  }
+  el.classList.toggle('card--selected', !!v.selected);
+  el.classList.toggle('card--locked', !!v.locked);
 }
 
 function paintCards(views) {
@@ -654,9 +903,32 @@ function adoptPlan(i) {
 }
 
 $('#cards').addEventListener('click', (e) => {
+  const watch = e.target.closest('.card__watch');
+  if (watch) {
+    const plan = currentPlans.find(item => item.id === watch.dataset.watch);
+    if (!plan) return;
+    if (plan.id === deskPlanState.id && deskPlanState.locked) {
+      deskPlanState = { id: plan.id, locked: false, snapshot: null };
+    } else {
+      deskPlanState = { id: plan.id, locked: true, snapshot: planSnapshot(plan) };
+    }
+    persistDeskPlanState();
+    renderPlans(data);
+    return;
+  }
   const btn = e.target.closest('.card__take');
   if (!btn) return;
   adoptPlan(Number(btn.dataset.i));
+});
+
+$('#plans').addEventListener('click', (e) => {
+  const hint = e.target.closest('[data-plan-hint]');
+  if (!hint) return;
+  const plan = currentPlans.find(item => item.id === hint.dataset.planHint);
+  if (!plan) return;
+  deskPlanState = { id: plan.id, locked: true, snapshot: planSnapshot(plan) };
+  persistDeskPlanState();
+  renderPlans(data);
 });
 
 /* ────────────────────────── 持仓监控与告警 ────────────────────────── */
@@ -1708,6 +1980,37 @@ detail.addEventListener('toggle', () => {
 $('#eq').addEventListener('input', () => data && renderPlans(data));
 $('#risk').addEventListener('input', () => data && renderPlans(data));
 
+$('#planNotify').addEventListener('click', async () => {
+  if (planNotificationsEnabled) {
+    planNotificationsEnabled = false;
+  } else {
+    if (!('Notification' in window)) {
+      $('#planNotify').textContent = '此浏览器不支持桌面通知';
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      $('#planNotify').textContent = '通知权限已关闭，请在浏览器设置中开启';
+      return;
+    }
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') {
+      $('#planNotify').textContent = '未获得桌面通知权限';
+      return;
+    }
+    planNotificationsEnabled = true;
+  }
+  localStorage.setItem(PLAN_NOTIFY_KEY, String(planNotificationsEnabled));
+  if (data) renderPlans(data);
+});
+
+$('#chartDetail').addEventListener('toggle', () => {
+  if ($('#chartDetail').open && data) {
+    drawMini();
+    MarketChart.render(data);
+    MarketChart.planRange(currentSelectedPlan, deskPlanState.locked ? deskPlanState.snapshot : null);
+  }
+});
+
 /* 头部会随视口换行变高；sticky 元素要踩在它下面，不能写死像素 */
 function syncTapeHeight() {
   const tape = document.querySelector('header.tape');
@@ -1778,7 +2081,7 @@ applyUpdown();
 poll();
 pollQuote();
 startPolling(pollMs);
-setInterval(() => { if (!document.hidden) poll(); }, 10000);
+setInterval(() => { if (!document.hidden || planNotificationsEnabled) poll(); }, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pollQuote(); } });
 setInterval(() => {
   if (latestQuote) {
