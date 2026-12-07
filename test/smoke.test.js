@@ -69,6 +69,8 @@ test('local HTTP serves the dashboard and health without exposing project files'
       ['/market-chart.js', /javascript/, 'MarketChart'],
       ['/vendor/lightweight-charts-5.3.0.js', /javascript/, 'LightweightCharts'],
       ['/vendor/lucide.svg', /image\/svg/, '<symbol'],
+      ['/box-theory.js', /javascript/, 'BoxTheory'],
+      ['/index.html', /text\/html/, 'id="boxToggle"'],
     ]) {
       const response = await fetch(base + url, { signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 200, url);

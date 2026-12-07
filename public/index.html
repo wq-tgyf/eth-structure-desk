@@ -43,7 +43,7 @@
         <span class="research-card__icon"><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg></span>
         <div><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p></div>
       </div>
-      <small class="version">ETH Structure Desk · v0.6.0</small>
+      <small class="version">ETH Structure Desk · v0.6.1</small>
     </div>
   </aside>
 
@@ -219,26 +219,45 @@
     </section>
 
     <details class="detail" id="detail">
-      <summary>技术细节<span>K 线、点位阶梯、ETF 与指标</span></summary>
+      <summary>技术细节<span>K 线、箱体、点位阶梯、ETF 与指标</span></summary>
       <div class="detail__grid">
         <figure class="chartbox">
           <figcaption>
             <span>走势与关键位<em id="chart-note"></em></span>
-            <span class="tfswitch" role="group" aria-label="切换图表周期">
-              <button type="button" class="tfbtn" data-tf="15m" aria-pressed="false">15分</button>
-              <button type="button" class="tfbtn tfbtn--on" data-tf="1H" aria-pressed="true">1小时</button>
-              <button type="button" class="tfbtn" data-tf="4H" aria-pressed="false">4小时</button>
+            <span class="chart-controls">
+              <button type="button" class="box-toggle" id="boxToggle" aria-pressed="false" aria-controls="boxPanel" title="显示或隐藏箱体与量度目标">
+                <svg aria-hidden="true"><use href="/vendor/lucide.svg#square-dashed"></use></svg><span>箱体</span>
+              </button>
+              <span class="tfswitch" role="group" aria-label="切换图表周期">
+                <button type="button" class="tfbtn" data-tf="15m" aria-pressed="false">15分</button>
+                <button type="button" class="tfbtn tfbtn--on" data-tf="1H" aria-pressed="true">1小时</button>
+                <button type="button" class="tfbtn" data-tf="4H" aria-pressed="false">4小时</button>
+              </span>
             </span>
           </figcaption>
-          <canvas id="chart" role="img" aria-label="ETH 走势与关键点位"></canvas>
+          <canvas id="chart" role="img" aria-label="ETH 走势、关键点位与箱体量度目标"></canvas>
+          <p class="chart-legend" aria-hidden="true">
+            <span><i class="lg lg--box"></i>箱体区间</span>
+            <span><i class="lg lg--target"></i>量度目标</span>
+            <span><i class="lg lg--level"></i>结构关键位</span>
+          </p>
         </figure>
+        <div class="boxbox" id="boxbox" aria-labelledby="box-h" hidden>
+          <h3 id="box-h">箱体理论<em>横盘区间 · 突破量度</em></h3>
+          <div id="boxPanel" class="box-panel" aria-live="polite"></div>
+          <figure class="box-forecast">
+            <figcaption>预测图<em>两条等距量度路径，不是方向预测</em></figcaption>
+            <canvas id="boxForecast" role="img" aria-label="箱体与上下两条量度目标的示意图"></canvas>
+          </figure>
+          <div id="boxScenarios" class="box-scenarios" aria-label="箱体情景与失效条件"></div>
+        </div>
         <div class="ladderbox"><h3>点位阶梯</h3><div id="ladder" class="ladder"></div></div>
         <div class="etfbox"><h3>ETF 净流向<em id="etf-sum"></em></h3><div id="etf" class="etf"></div></div>
         <div class="tfsbox"><h3>多周期指标</h3><table class="tf" id="tf"></table></div>
         <div class="statesbox"><h3>状态矩阵</h3><div id="states" class="states"></div></div>
       </div>
     </details>
-    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.6.0</span></footer>
+    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.6.1</span></footer>
   </main>
   </div>
 
@@ -275,6 +294,7 @@
   <script src="/vendor/lightweight-charts-5.3.0.js"></script>
   <script src="/quote-state.js"></script>
   <script src="/market-chart.js"></script>
+  <script src="/box-theory.js"></script>
   <script src="/risk.js"></script>
   <script src="/workspace.js"></script>
   <script src="/review-ui.js"></script>

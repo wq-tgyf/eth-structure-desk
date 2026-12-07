@@ -201,6 +201,7 @@ const CHART_FALLBACK = Object.freeze({
   bear: '#e8837b',
   wait: '#e0b264',
   onLight: '#241a0c',
+  surface: '#1a1a1d',
 });
 
 /* 每次重绘读取 CSS 变量；主题或涨跌偏好变化后无需重建图表。 */
@@ -220,6 +221,7 @@ function chartTheme() {
     bear: readVar('--bear', CHART_FALLBACK.bear),
     wait: readVar('--wait', CHART_FALLBACK.wait),
     onLight: readVar('--accent-ink', CHART_FALLBACK.onLight),
+    surface: readVar('--surface', CHART_FALLBACK.surface),
   };
 }
 
@@ -395,6 +397,7 @@ function render(d) {
     renderEtf(d);
     renderTf(d);
     renderStates(d);
+    renderBoxPanel(d);
     drawChart();
   }
 }
@@ -1590,6 +1593,43 @@ function renderStates(d) {
 let chartTf = '1H';
 let chartBars = null;
 
+/* 箱体是可选叠加：按钮控制，默认关闭，选择记在本机。
+   关掉时既不画箱体，也不占着说明面板的高度。 */
+const BOX_KEY = 'ethBoxOverlay';
+let boxVisible = (() => {
+  try {
+    return localStorage.getItem(BOX_KEY) === 'on';
+  } catch {
+    return false;
+  }
+})();
+
+function applyBoxVisibility() {
+  const panel = $('#boxbox');
+  if (panel) panel.hidden = !boxVisible;
+  const btn = $('#boxToggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(boxVisible));
+    btn.classList.toggle('box-toggle--on', boxVisible);
+  }
+  const legend = document.querySelector('.chart-legend');
+  if (legend) legend.hidden = !boxVisible;
+  if (data) {
+    renderBoxPanel(data);
+    if ($('#detail').open) drawChart();
+  }
+}
+
+function setBoxVisible(next) {
+  boxVisible = !!next;
+  try {
+    localStorage.setItem(BOX_KEY, boxVisible ? 'on' : 'off');
+  } catch {
+    /* 隐私模式下不持久化，本次会话仍然生效 */
+  }
+  applyBoxVisibility();
+}
+
 async function loadChart(tf) {
   chartTf = tf;
   document.querySelectorAll('.tfbtn').forEach((b) => {
@@ -1599,6 +1639,7 @@ async function loadChart(tf) {
   });
   if (tf === '1H' && data) {
     chartBars = data.ohlc1h;
+    renderBoxPanel(data);
     drawChart();
     return;
   }
@@ -1607,6 +1648,7 @@ async function loadChart(tf) {
     const j = await r.json();
     if (j.ok && j.bars) {
       chartBars = j.bars;
+      if (data) renderBoxPanel(data);
       drawChart();
     }
   } catch {
@@ -1647,8 +1689,12 @@ function drawChart() {
   const priceBot = priceTop + priceH;
   const volTop = priceBot + gapV;
 
-  const lo = Math.min(...closes, px, ...bars.map((b) => b.l)) * 0.999;
-  const hi = Math.max(...closes, px, ...bars.map((b) => b.h)) * 1.001;
+  // 箱体先算出来，量度目标要一起纳入纵轴范围，否则目标线画到画布外
+  const boxModel = boxVisible && window.BoxTheory ? window.BoxTheory.detect(bars) : null;
+  const focusBox = boxModel && (boxModel.active || boxModel.boxes[boxModel.boxes.length - 1] || null);
+  const targetMarks = focusBox ? [focusBox.top, focusBox.low, focusBox.upTarget, focusBox.downTarget] : [];
+  const lo = Math.min(...closes, px, ...bars.map((b) => b.l), ...targetMarks) * 0.999;
+  const hi = Math.max(...closes, px, ...bars.map((b) => b.h), ...targetMarks) * 1.001;
   const y = (v) => padT + ((hi - v) / (hi - lo)) * priceH;
 
   const plotW = W - padR - 10;
@@ -1726,6 +1772,9 @@ function drawChart() {
     ctx.restore();
   }
 
+  // ── 箱体理论：横盘区间 + 突破后的量度目标 ─────────────────────
+  drawBoxes(ctx, { bars, model: boxModel, box: focusBox, W, padR, y, xc, theme, px, hi, lo });
+
   const yy = y(px);
   ctx.save();
   ctx.setLineDash([3, 3]);
@@ -1785,6 +1834,365 @@ function drawChart() {
     const spanH = Math.round((bars[bars.length - 1].t - bars[0].t) / 3600000);
     note.textContent = `近 ${spanH} 小时 · ${nf(lo, 0)}–${nf(hi, 0)}`;
   }
+}
+
+/* ────────────────────────── 细节：箱体绘制 ──────────────────────────
+   实线矩形 = 已确认的箱体，虚线延伸 = 突破后的量度目标。
+   箱体只做几何描述；量度目标是等距投影，不是概率预测。 */
+function drawBoxes(ctx, opts) {
+  const { model, box, W, padR, y, xc, theme, px } = opts;
+  if (!boxVisible || !model || !box) return null;
+  const plotRight = W - padR;
+  const boxes = model.boxes || [];
+  const focus = box;
+
+  ctx.save();
+  // 先画历史箱体，弱化；再画最近一个，强调。这样能看出横盘—突破的节奏。
+  boxes.forEach((b, index) => {
+    const isFocus = b === focus || index === boxes.length - 1;
+    const startX = Math.max(0, xc(b.startIndex));
+    const endX = Math.min(plotRight, xc(b.endIndex));
+    const width = Math.max(2, endX - startX);
+    const topY = y(b.top);
+    const lowY = y(b.low);
+    const height = Math.max(1, lowY - topY);
+    if (lowY < 0 || topY > opts.hi && topY > 0) { /* 超出画布时仍画，交给裁剪 */ }
+
+    ctx.fillStyle = chartAlpha(theme.wait, isFocus ? 0.1 : 0.045);
+    ctx.fillRect(startX, topY, width, height);
+
+    if (isFocus) {
+      // 只有焦点箱体画通栏虚线；历史箱体只留矩形轮廓，避免整张图被横线切碎
+      ctx.strokeStyle = chartAlpha(theme.wait, 0.62);
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(startX, topY + 0.5);
+      ctx.lineTo(plotRight, topY + 0.5);
+      ctx.moveTo(startX, lowY + 0.5);
+      ctx.lineTo(plotRight, lowY + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.strokeStyle = chartAlpha(theme.wait, isFocus ? 0.42 : 0.2);
+    ctx.lineWidth = 1;
+    ctx.setLineDash(isFocus ? [] : [2, 3]);
+    ctx.strokeRect(startX + 0.5, topY + 0.5, width, Math.max(1, height));
+    ctx.setLineDash([]);
+
+    // 突破点：小三角
+    if (b.status !== 'active' && b.breakIndex > 0) {
+      const bx = Math.min(plotRight, xc(b.breakIndex));
+      const up = b.status === 'up';
+      const by = y(up ? b.top : b.low);
+      ctx.beginPath();
+      ctx.moveTo(bx, by + (up ? -9 : 9));
+      ctx.lineTo(bx - 4, by + (up ? -3 : 3));
+      ctx.lineTo(bx + 4, by + (up ? -3 : 3));
+      ctx.closePath();
+      ctx.fillStyle = chartAlpha(up ? theme.bull : theme.bear, 0.9);
+      ctx.fill();
+    }
+  });
+
+  // 焦点箱体的量度目标
+  const broke = focus.status === 'up' ? 'up' : focus.status === 'down' ? 'down' : null;
+  const target = broke === 'up' ? focus.upTarget : broke === 'down' ? focus.downTarget : null;
+  const startX = Math.max(0, xc(focus.startIndex));
+  const endX = Math.min(plotRight, xc(focus.endIndex));
+  const topY = y(focus.top);
+  const lowY = y(focus.low);
+
+  if (target != null) {
+    const targetY = y(target);
+    const tone = broke === 'up' ? theme.bull : theme.bear;
+    ctx.strokeStyle = chartAlpha(tone, 0.66);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    ctx.moveTo(startX, targetY + 0.5);
+    ctx.lineTo(plotRight, targetY + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 量度箭头：箱顶 → 目标（或箱底 → 目标）
+    const fromY = broke === 'up' ? topY : lowY;
+    const arrowX = Math.min(plotRight - 14, Math.max(startX + 14, endX));
+    ctx.strokeStyle = chartAlpha(tone, 0.85);
+    ctx.beginPath();
+    ctx.moveTo(arrowX, fromY);
+    ctx.lineTo(arrowX, targetY);
+    ctx.stroke();
+    const dir = broke === 'up' ? -1 : 1;
+    ctx.beginPath();
+    ctx.moveTo(arrowX, targetY);
+    ctx.lineTo(arrowX - 3.5, targetY - dir * 6);
+    ctx.lineTo(arrowX + 3.5, targetY - dir * 6);
+    ctx.closePath();
+    ctx.fillStyle = chartAlpha(tone, 0.95);
+    ctx.fill();
+  }
+
+  ctx.font = '600 9.5px "Cascadia Mono", Consolas, monospace';
+  ctx.textBaseline = 'middle';
+  /* 标签做成左侧竖排 + 引线：焦点箱体常常只有几根 K 线宽，
+     贴在箱体内部或右侧都会和现价标签、箱顶/量度线挤在一起。 */
+  const labels = [
+    { text: `箱顶 ${nf(focus.top, 2)}`, priceY: topY, color: chartAlpha(theme.wait, 0.98) },
+    { text: `箱底 ${nf(focus.low, 2)}`, priceY: lowY, color: chartAlpha(theme.wait, 0.98) },
+  ];
+  if (target != null) {
+    labels.push({ text: `量度 ${nf(target, 2)}`, priceY: y(target), color: chartAlpha(broke === 'up' ? theme.bull : theme.bear, 0.98) });
+  }
+  labels.sort((a, b) => a.priceY - b.priceY);
+
+  const maxW = Math.max(...labels.map((item) => ctx.measureText(item.text).width));
+  let labelX = startX - maxW - 14;
+  if (labelX < 2) labelX = Math.min(plotRight - maxW - 6, startX + 6);
+  let cursorY = -Infinity;
+  labels.forEach((item) => {
+    const rowY = Math.max(item.priceY, cursorY + 13);
+    cursorY = rowY;
+    // 底板：标签压在 K 线上也要能读出来
+    ctx.fillStyle = chartAlpha(theme.surface || '#1a1a1d', 0.86);
+    ctx.fillRect(labelX - 3, rowY - 7, maxW + 6, 14);
+    ctx.fillStyle = item.color;
+    ctx.textAlign = 'left';
+    ctx.fillText(item.text, labelX, rowY);
+    // 引线：标签右缘 → 箱体左边界对应价位
+    ctx.strokeStyle = chartAlpha(item.color, 0.4);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(labelX + maxW + 3, rowY);
+    ctx.lineTo(startX - 1, item.priceY);
+    ctx.stroke();
+  });
+
+  // 现价在箱内时，在右边界画一个位置刻度
+  if (Number.isFinite(px) && px >= focus.low && px <= focus.top) {
+    ctx.fillStyle = chartAlpha(theme.ink, 0.7);
+    ctx.fillRect(endX - 1, topY, 2, Math.max(1, lowY - topY));
+    ctx.fillStyle = chartAlpha(theme.ink, 0.55);
+    ctx.fillRect(endX - 4, y(px) - 1, 8, 2);
+  }
+  ctx.restore();
+  return { broke, target };
+}
+
+/* 预测图：把「箱体 + 上下两条等距量度」画成一张独立示意图。
+   画的是几何投影，不是方向判断；两条路径同时给出，避免暗示必涨或必跌。 */
+function drawBoxForecast(model, box, px) {
+  const cv = $('#boxForecast');
+  if (!cv || !box) return;
+  const rect = cv.getBoundingClientRect();
+  const W = rect.width;
+  const H = rect.height;
+  if (W < 40 || H < 40) return;
+  const theme = chartTheme();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  const padL = 8;
+  const padR = 78;
+  const padT = 12;
+  const padB = 16;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const values = [box.low, box.top, box.upTarget, box.downTarget, px].filter(Number.isFinite);
+  const lo = Math.min(...values) * 0.998;
+  const hi = Math.max(...values) * 1.002;
+  const y = (v) => padT + ((hi - v) / (hi - lo)) * plotH;
+
+  const boxLeft = padL + plotW * 0.1;
+  const boxRight = padL + plotW * 0.56;
+  const endX = padL + plotW;
+
+  // 背景网格：轴标签只标没有被箱顶 / 目标占用的价位，避免叠字
+  const reserved = [box.top, box.low, box.upTarget, box.downTarget];
+  ctx.strokeStyle = theme.grid;
+  ctx.lineWidth = 1;
+  const step = niceStep(hi - lo, 5);
+  ctx.font = '9.5px "Cascadia Mono", Consolas, monospace';
+  ctx.textBaseline = 'middle';
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    const yy = y(v);
+    ctx.beginPath();
+    ctx.moveTo(padL, yy + 0.5);
+    ctx.lineTo(endX, yy + 0.5);
+    ctx.stroke();
+    if (reserved.some((r) => Math.abs(y(r) - yy) < 11)) continue;
+    ctx.fillStyle = theme.ink3;
+    ctx.fillText(nf(v, 0), endX + 6, yy);
+  }
+
+  // 箱体
+  const topY = y(box.top);
+  const lowY = y(box.low);
+  ctx.fillStyle = chartAlpha(theme.wait, 0.1);
+  ctx.fillRect(boxLeft, topY, boxRight - boxLeft, lowY - topY);
+  ctx.strokeStyle = chartAlpha(theme.wait, 0.65);
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(boxLeft, topY + 0.5);
+  ctx.lineTo(endX, topY + 0.5);
+  ctx.moveTo(boxLeft, lowY + 0.5);
+  ctx.lineTo(endX, lowY + 0.5);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = chartAlpha(theme.wait, 0.45);
+  ctx.beginPath();
+  ctx.moveTo(boxLeft + 0.5, topY);
+  ctx.lineTo(boxLeft + 0.5, lowY);
+  ctx.moveTo(boxRight - 0.5, topY);
+  ctx.lineTo(boxRight - 0.5, lowY);
+  ctx.stroke();
+
+  ctx.fillStyle = chartAlpha(theme.wait, 0.95);
+  ctx.textAlign = 'left';
+  ctx.font = '600 9.5px "Cascadia Mono", Consolas, monospace';
+  const boxMidY = (topY + lowY) / 2;
+  ctx.fillText(`箱体 ${nf(box.low, 2)}–${nf(box.top, 2)}`, boxLeft + 6, boxMidY);
+
+  // 两条等距路径：从箱顶向上、从箱底向下
+  const path = (fromV, toV, color, label) => {
+    const fromY = y(fromV);
+    const toY = y(toV);
+    ctx.strokeStyle = chartAlpha(color, 0.8);
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(boxRight, fromY);
+    ctx.lineTo(endX - 34, toY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 箭头
+    ctx.beginPath();
+    const dir = toV > fromV ? -1 : 1;
+    ctx.moveTo(endX - 34, toY);
+    ctx.lineTo(endX - 40, toY - dir * 5);
+    ctx.lineTo(endX - 40, toY + dir * 5);
+    ctx.closePath();
+    ctx.fillStyle = chartAlpha(color, 0.9);
+    ctx.fill();
+    ctx.fillStyle = chartAlpha(color, 0.95);
+    ctx.fillText(label, endX - 30, toY);
+    ctx.strokeStyle = chartAlpha(color, 0.42);
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    ctx.moveTo(boxRight, toY + 0.5);
+    ctx.lineTo(endX, toY + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  path(box.top, box.upTarget, theme.bull, nf(box.upTarget, 2));
+  path(box.low, box.downTarget, theme.bear, nf(box.downTarget, 2));
+
+  // 现价
+  if (Number.isFinite(px)) {
+    const py = y(px);
+    ctx.strokeStyle = chartAlpha(theme.ink, 0.55);
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padL, py);
+    ctx.lineTo(endX, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = theme.ink;
+    ctx.beginPath();
+    ctx.arc(boxRight, py, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '600 9.5px "Cascadia Mono", Consolas, monospace';
+    const tag = nf(px, 2);
+    const tw = ctx.measureText(tag).width;
+    ctx.fillRect(endX + 2, py - 7, Math.min(tw + 8, padR - 4), 14);
+    ctx.fillStyle = theme.onLight;
+    ctx.fillText(tag, endX + 6, py + 0.5);
+  }
+}
+
+/* 情景与失效条件：把“上破 / 下破 / 箱内”三种走法写成可核对的条目。 */
+function renderBoxScenarios(model, box, px) {
+  const el = $('#boxScenarios');
+  if (!el) return;
+  if (!box) {
+    el.innerHTML = '';
+    return;
+  }
+  const info = window.BoxTheory.project(box, px);
+  const inBox = info.positionPct != null && info.positionPct >= 0 && info.positionPct <= 100;
+  const items = [
+    {
+      tone: 'bull',
+      title: `上破情景 · 收盘站上 ${nf(box.top)}`,
+      body: `触发：已收盘 K 线收在箱顶上方。量度目标 ${nf(box.upTarget)}（箱高 ${nf(box.height)}）。失效：收盘回到 ${nf(box.top)} 下方，按假突破处理。`,
+      on: box.status === 'up',
+    },
+    {
+      tone: 'bear',
+      title: `下破情景 · 收盘跌破 ${nf(box.low)}`,
+      body: `触发：已收盘 K 线收在箱底下方。量度目标 ${nf(box.downTarget)}（箱高 ${nf(box.height)}）。失效：收盘回到 ${nf(box.low)} 上方，按假跌破处理。`,
+      on: box.status === 'down',
+    },
+    {
+      tone: 'wait',
+      title: `箱内情景 · ${nf(box.low)}–${nf(box.top)}`,
+      body: '箱内上下沿之间不追单；等收盘突破或跌破再评估，量度目标只在突破成立后使用。',
+      on: inBox && box.status === 'active',
+    },
+  ];
+  el.innerHTML = items
+    .map(
+      (item) => `<article class="box-scenario box-scenario--${item.tone}${item.on ? ' box-scenario--on' : ''}">
+        <h4>${esc(item.title)}<em>${item.on ? '当前' : '待触发'}</em></h4>
+        <p>${esc(item.body)}</p>
+      </article>`
+    )
+    .join('');
+}
+
+/* 把箱体结论写进技术细节的文字区：状态、位置、量度目标与失效条件。 */
+function renderBoxPanel(d) {
+  const el = $('#boxPanel');
+  if (!el || !boxVisible) return;
+  const api = window.BoxTheory;
+  if (!api) {
+    el.innerHTML = '<p class="box-empty">箱体模块未加载。</p>';
+    return;
+  }
+  const source = chartTf === '1H' ? d.ohlc1h : chartBars || d.ohlc1h;
+  const model = api.detect((source || []).slice(-140));
+  const box = model.active || model.boxes[model.boxes.length - 1] || null;
+  const info = api.describe(box, d.price.last);
+  const projected = box ? api.project(box, d.price.last) : null;
+
+  const rows = box
+    ? [
+        ['状态', info.statusText, 'status-' + info.state],
+        ['箱顶', nf(box.top), 'res'],
+        ['箱底', nf(box.low), 'sup'],
+        ['箱高', `${nf(box.height)} · ${nf(box.heightPct, 2)}%`, ''],
+        ['位置', `${projected.positionPct == null ? '—' : nf(projected.positionPct, 0) + '%'} · ${info.zoneText}`, ''],
+        ['量度目标', `上 ${nf(box.upTarget)} / 下 ${nf(box.downTarget)}`, ''],
+        ['箱体跨度', `${box.bars} 根 · 自 ${new Date(box.startTime).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`, ''],
+      ]
+    : [];
+
+  el.innerHTML = `<div class="box-head">
+      <span class="box-chip box-chip--${esc(info.state)}">${esc(info.statusText)}</span>
+      <span class="box-zone">${esc(info.zoneText)}</span>
+    </div>
+    ${rows.length ? `<dl class="box-rows">${rows.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls}">${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+    <div class="box-lines">${info.lines.map((line) => `<p>${esc(line)}</p>`).join('')}</div>
+    <p class="box-note">箱体由已收盘 K 线的摆动高低点识别（顶/底各需 ${api.DEFAULTS.hold} 根守住，持续至少 ${api.DEFAULTS.minBars} 根，箱高 ${api.DEFAULTS.minHeightPct}%–${api.DEFAULTS.maxHeightPct}%）。量度目标是箱高等距投影，不是概率或收益承诺；当前策略优势仍未验证。</p>`;
+
+  renderBoxScenarios(model, box, d.price.last);
+  requestAnimationFrame(() => drawBoxForecast(model, box, d.price.last));
 }
 
 function niceStep(range, target) {
@@ -1973,9 +2381,17 @@ detail.addEventListener('toggle', () => {
     renderEtf(data);
     renderTf(data);
     renderStates(data);
+    renderBoxPanel(data);
     requestAnimationFrame(drawChart);
   }
 });
+
+/* 箱体叠加开关：默认关闭，打开后同时显示图上的箱体、量度目标和下方说明。 */
+$('#boxToggle').addEventListener('click', () => {
+  setBoxVisible(!boxVisible);
+  announce(boxVisible ? '已显示箱体与量度目标' : '已隐藏箱体');
+});
+applyBoxVisibility();
 
 $('#eq').addEventListener('input', () => data && renderPlans(data));
 $('#risk').addEventListener('input', () => data && renderPlans(data));
@@ -2026,7 +2442,10 @@ window.addEventListener('resize', () => {
     syncTapeHeight();
     drawSpark();
     drawMini();
-    if (detail.open) drawChart();
+    if (detail.open) {
+      drawChart();
+      if (boxVisible) renderBoxPanel(data);
+    }
   }, 140);
 });
 
