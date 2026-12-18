@@ -132,7 +132,6 @@ if (typeof window !== 'undefined') window.Workspace = (() => {
     if (section.tagName === 'DETAILS') section.open = true;
     mark(section);
   }));
-  // Re-read DOM positions: holding a position intentionally reorders the sections.
   let navFrame = 0;
   window.addEventListener('scroll', () => {
     if (navFrame) return;
@@ -150,7 +149,7 @@ if (typeof window !== 'undefined') window.Workspace = (() => {
   let lightFrame = 0, lit = null, point;
   document.addEventListener('pointermove', event => {
     if (motion.matches || !finePointer.matches) return;
-    const surface = event.target.closest('.card,.position');
+    const surface = event.target.closest('.card');
     if (lit && lit !== surface) lit.classList.remove('has-pointer');
     lit = surface;
     if (!surface) return;

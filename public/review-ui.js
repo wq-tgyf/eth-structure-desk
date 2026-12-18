@@ -2,9 +2,9 @@
 window.PlanReview = (() => {
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
-  const n = v => Number.isFinite(v) ? v.toLocaleString('zh-CN', { maximumFractionDigits: 3 }) : '—';
+  const n = v => Number.isFinite(v) ? v.toLocaleString('zh-CN', { maximumFractionDigits: Math.max(3, deskMarket.digits) }) : '—';
   const time = t => new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-  const KEY = 'ethResearchJournalV1';
+  const KEY = deskMarket.key('ethResearchJournalV1');
   let adapter, snapshot, plans = [], inspection = null, signature = '', entries = [], storageError = '';
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '[]');
@@ -36,7 +36,7 @@ window.PlanReview = (() => {
     const r = evaluate();
     $('#saveResearch').disabled = !r.ready;
     const s = r.sizing;
-    const html = `${s.valid ? `<p>参考数量 <b>${n(s.qty)} ETH</b> · 成本假设下止损损失 <b>${n(s.worstLoss)} USDT</b> · 第一目标净盈亏比 <b>${n(s.netRR)}:1</b></p>` : ''}
+    const html = `${s.valid ? `<p>参考数量 <b>${n(s.qty)} ${deskMarket.symbol}</b> · 成本假设下止损损失 <b>${n(s.worstLoss)} USDT</b> · 第一目标净盈亏比 <b>${n(s.netRR)}:1</b></p>` : ''}
       ${inspection && inspection.confirmation ? `<p>选择时的已收盘检查快照：</p><ul>${inspection.confirmation.checks.map(c => `<li>${c.ok ? '通过' : '待确认'} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
       <ul>${r.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <p>${r.ready ? '风险资料与成本门槛已填齐，可以记录研究预案；' : ''}<b>策略优势尚未验证，始终不代表实盘获准。</b></p>`;
@@ -124,7 +124,7 @@ window.PlanReview = (() => {
     $('#exportJournal').addEventListener('click', () => {
       const raw = storageError ? localStorage.getItem(KEY) : JSON.stringify(entries, null, 2);
       const url = URL.createObjectURL(new Blob([raw || '[]'], { type: 'application/json' }));
-      const link = document.createElement('a'); link.href = url; link.download = `eth-research-${new Date().toISOString().slice(0, 10)}.json`;
+      const link = document.createElement('a'); link.href = url; link.download = `${deskMarket.symbol.toLowerCase()}-research-${new Date().toISOString().slice(0, 10)}.json`;
       link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     renderEntries(); refresh();

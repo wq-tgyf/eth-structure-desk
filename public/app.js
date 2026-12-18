@@ -5,7 +5,8 @@ const NF2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFr
 const NF1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const NF0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
-const nf = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : (d === 0 ? NF0 : d === 1 ? NF1 : NF2).format(Number(v)));
+const NF4 = new Intl.NumberFormat('en-US', {minimumFractionDigits: 4, maximumFractionDigits: 4});
+const nf = (v, d = deskMarket.digits) => (v == null || !Number.isFinite(Number(v)) ? '—' : (d === 0 ? NF0 : d === 1 ? NF1 : d === 4 ? NF4 : NF2).format(Number(v)));
 const signed = (v, d = 2) => {
   const n = Number(v);
   if (v == null || !Number.isFinite(n)) return '—';
@@ -26,7 +27,6 @@ const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-mo
    真正的播报统一走这个隐藏状态区，避免同一句话被重复读。 */
 let announceTimer = null;
 let verdictKey = null;
-let lightsSig = '';
 
 function announce(msg) {
   const el = $('#live');
@@ -72,8 +72,9 @@ function applyQuote(quote, latency) {
   setText($('#dayHigh'), nf(quote.price.high24h));
   setText($('#dayLow'), nf(quote.price.low24h));
   setText($('#dayVolume'), `${nf(quote.price.volUsd24h, 1)} M`);
-  document.title = `${nf(quote.price.last)} · ETH 结构台`;
+  document.title = `${nf(quote.price.last)} · ${deskMarket.symbol} 结构台`;
   if (window.MarketChart) MarketChart.quote(quote);
+  if (data && latency !== undefined) renderLadder(data);
   return true;
 }
 
@@ -83,15 +84,10 @@ async function pollQuote() {
   quoting = true;
   const started = performance.now();
   try {
-    const response = await fetch('/api/quote', { cache: 'no-store', signal: AbortSignal.timeout(6500) });
+    const response = await fetch(`/api/quote?symbol=${deskMarket.symbol}`, { cache: 'no-store', signal: AbortSignal.timeout(6500) });
     const quote = await response.json();
+    if (quote.source?.instrument !== deskMarket.instrument) throw new Error('报价交易对不符');
     if (!applyQuote(quote, performance.now() - started)) throw new Error('报价时间或内容无效');
-    // Live prices update monitoring, never mutate the frozen research snapshot or its confirmation.
-    if (data && data.review.quality.ready && Date.now() - data.source.quoteAt <= 30000) {
-      const liveData = { ...data, price: quote.price };
-      renderPosition(liveData); renderAlerts(liveData);
-      checkAlerts(liveData); checkPriceAlerts(liveData);
-    }
   } catch {
     setText($('#feedLabel'), '报价重连中');
     $('#dot').className = 'dot off';
@@ -106,8 +102,9 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    const res = await fetch('/api/snapshot', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    const res = await fetch(`/api/snapshot?symbol=${deskMarket.symbol}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
     const d = await res.json();
+    if (d.ok && d.source?.instrument !== deskMarket.instrument) throw new Error('行情交易对不符');
     if (!d.ok) {
       banner(d.errors || ['上游不可用'], true);
       live(false);
@@ -118,10 +115,10 @@ async function poll() {
     data = d;
     lastOkAt = d.source && Number.isFinite(d.source.quoteAt) ? d.source.quoteAt : null;
     hideSkeleton();
-    render(d);
-    const coreReady = !!(d.review && d.review.quality.ready);
-    live(coreReady, lastOkAt, coreReady ? '' : '数据待核验');
+    const coreReady = isFreshReview(d);
     setStale(!coreReady);
+    render(d);
+    live(coreReady, lastOkAt, coreReady ? '' : '数据待核验');
     banner(d.errors, false);
   } catch (err) {
     // 不要把 "Failed to fetch" 丢给用户；细节留在控制台
@@ -140,6 +137,15 @@ async function poll() {
 function setStale(on) {
   const main = $('#main');
   if (main) main.classList.toggle('is-stale', on);
+  MarketChart.setStale(on);
+  if (on && outlookSource === 'live') renderOutlook();
+  if (on) {
+    $('#v-checks').replaceChildren();
+    setText($('#v-headline'), '暂停判读');
+    setText($('#v-label'), '数据待核验');
+    setText($('#v-sub'), '等待报价和已收盘 K 线恢复');
+    setText($('#v-todo'), data?.review?.quality?.issues?.join('，') || '');
+  }
   const bar = $('#stale');
   if (!bar) return;
   bar.hidden = !on;
@@ -167,7 +173,8 @@ function banner(errors, fatal) {
     ? ''
     : fatal
       ? `实时数据暂不可用：${errors.join(' / ')}${data ? '　当前显示上次成功的数据' : '　正在等待重试'}`
-      : '部分背景数据仍在加载或暂不可用：' + errors.join(' / ') + '；行情、结构与预案不受影响。';
+      : `${errors.length} 项背景数据待更新，详情见「多空证据与数据完整性」`;
+  el.title = fatal ? msg : (errors || []).join(' / ');
   if (msg === bannerMsg) {
     syncNoticeStack();
     return;
@@ -175,7 +182,6 @@ function banner(errors, fatal) {
   bannerMsg = msg;
   el.hidden = !msg;
   el.textContent = msg;
-  el.title = msg;
   if (fatal) el.dataset.fatal = '1';
   else delete el.dataset.fatal;
   syncNoticeStack();
@@ -257,10 +263,8 @@ function watchChartTheme() {
   if (typeof MutationObserver !== 'function') return;
   const repaint = () => {
     drawSpark();
-    // 主图与折叠区大图都是 canvas；Lightweight Charts 由自己的观察器更新。
     if (!window.LightweightCharts) drawMini();
-    const detail = $('#detail');
-    if (detail && detail.open) drawChart();
+    if (data) renderBoxPanel(data);
   };
   const observer = new MutationObserver(repaint);
   observer.observe(document.body, { attributes: true, attributeFilter: ['data-upcolor', 'data-theme'] });
@@ -377,90 +381,378 @@ function render(d) {
     : '—';
   $('#fng').textContent = fngLabel;
 
-  renderVerdict(d);
-  drawMini();
-  renderMarketLevels(d);
-  const monitorData = latestQuote && QuoteState.accept(null, latestQuote) ? { ...d, price: latestQuote.price } : d;
-  renderPosition(monitorData);
   renderPlans(d);
-  renderValidation(d);
-  renderAlerts(monitorData);
-  if (d.review && d.review.quality.ready && Date.now() - d.source.quoteAt <= 30000) {
-    checkAlerts(monitorData);
-    checkPriceAlerts(monitorData);
-  }
+  if (!$('#chartDetail').open) drawMini();
   renderReasons(d);
   drawSpark();
-  if ($('#detail').open) {
-    if (chartTf === '1H') chartBars = d.ohlc1h;
-    renderLadder(d);
-    renderEtf(d);
-    renderTf(d);
-    renderStates(d);
-    renderBoxPanel(d);
-    drawChart();
+  renderLadder(d);
+  renderEtf(d);
+  renderTf(d);
+  renderStates(d);
+  renderBoxPanel(d);
+}
+
+// 原帖、截图与实时预案各自保留原来的报价口径。
+const postScenarios = [
+  {
+    id: 'range', name: '区间震荡', band: [1413, 1456],
+    text: '1413 守住且反抽未过 1456，按区间震荡观察。4H 收在 1413 下方后，转看下破情景。',
+  },
+  {
+    id: 'up', name: '放量突破', side: 'long', entry: 1437, targets: [1457, 1495],
+    text: '放量突破 1437 后，等 1H 站稳，再看 1457 和 1495。收回 1437 下方失效。原帖未给固定止损价。',
+  },
+  {
+    id: 'down', name: '放量跌破', side: 'short', entry: 1413, targets: [1350, 1300],
+    text: '放量跌破 1413，等 4H 收盘确认，再看 1350 和 1300。原帖正文未给具体止损价。',
+  },
+  {
+    id: 'test', name: '回踩支撑', side: 'long', entry: 1350, stop: 1300,
+    text: '回踩 1350 后观察支撑能否守住，跌破 1300 止损。原帖未列目标。',
+  },
+  {
+    id: 'fade', name: '冲高受阻', side: 'short', entry: 1495, stop: 1541,
+    text: '反抽至 1495 附近遇阻时观察空头情景，突破 1541 止损。原帖未列目标。',
+  },
+  {
+    id: 'wick', name: '插针回收', side: 'long', entry: 1285, stop: 1242,
+    text: '原帖在 1285 预设左侧多单，跌破 1242 止损。原帖未列目标。',
+  },
+  {
+    id: 'example', name: '图一盈亏区', side: 'short', entry: 1413.51, stop: 1459.80, targets: [1350.40],
+    text: '图一的永续合约空头示例。入场 1413.51，止损 1459.80，目标 1350.40。按图中价差计算，未扣成本。',
+  },
+];
+
+function postOutlook() {
+  return {
+    source: '历史原帖 · 永续合约点位，叠加在现货图',
+    story: '原帖提到，反抽 1500 受阻后跌破 1456，重点看 1413。守住则看 1413–1456 震荡，失守再看下方支撑。',
+    resistance: [1437, 1457, 1495], support: [1413, 1350, 1300], ceiling: 1437, floor: 1413,
+    scenarios: postScenarios,
+  };
+}
+
+// 仅用于展示分层。保留后台原始价位、预案及确认条件。
+function outlookLevels(d) {
+  const px = d.price.last;
+  const spacing = (d.stats.h1?.atr || 0) * 0.5;
+  function select(side) {
+    const distance = level => Math.abs(level.price - px);
+    const rows = d.levels.filter(level => level.side === side && Number.isFinite(level.price))
+      .sort((a, b) => distance(a) - distance(b));
+    const chosen = [];
+    // 保留最近一组中的高权重点位，完整来源仍在点位阶梯中。
+    while (rows.length && chosen.length < 3) {
+      const near = rows.shift();
+      const cluster = [near];
+      while (rows.length && distance(rows[0]) - distance(near) < spacing) cluster.push(rows.shift());
+      const strongest = cluster.sort((a, b) => Number(b.key) - Number(a.key) || b.weight - a.weight)[0];
+      chosen.push(strongest);
+    }
+    const primary = chosen.find(item => item.key) || chosen[0];
+    return { primary, prices: chosen.map(item => item.price) };
+  }
+  return { top: select('res'), bottom: select('sup') };
+}
+
+function scenarioForPlan(plan, frozen = false) {
+  const entry = (plan.entryLow + plan.entryHigh) / 2;
+  const range = plan.entryLow === plan.entryHigh ? nf(entry) : `${nf(plan.entryLow)}–${nf(plan.entryHigh)}`;
+  const trigger = {
+    A: `反弹到 ${range} 后，观察 1H 转弱和 15m 收盘确认`,
+    B: `若 4H 收盘跌破 ${range}，观察下方目标`,
+    C: `若 4H 放量收在 ${range} 上方，观察上方目标`,
+  }[plan.id] || plan.trigger;
+  const basis = plan.targetBasis === 'projection' ? '倍数投影' : '目标';
+  return {
+    id: frozen ? 'locked' : plan.id,
+    name: frozen ? `锁定 ${plan.id}` : plan.name,
+    side: plan.side, entry, entryLow: plan.entryLow, entryHigh: plan.entryHigh,
+    stop: plan.stop, targets: plan.targets, netRR: plan.netRR, validUntil: plan.validUntil,
+    text: `${trigger}。${basis} ${plan.targets.map(value => nf(value)).join(' → ')}。止损 ${nf(plan.stop)}。`,
+  };
+}
+
+function liveOutlook(d) {
+  const px = d.price.last;
+  const { top, bottom } = outlookLevels(d);
+  renderMarketLevels(top, bottom);
+  const closed = d.ohlc1h.filter(bar => bar.confirmed && bar.t + 3600000 <= Date.now());
+  const last = closed.at(-1);
+  const previous = closed.slice(-5, -1);
+  const avg = previous.length === 4 ? previous.reduce((sum, bar) => sum + bar.v, 0) / 4 : 0;
+  const volume = avg > 0 && Number.isFinite(last?.v) ? `，量为前 4 根均量的 ${nf(last.v / avg)} 倍` : '';
+  const movement = last ? `上一小时${last.c > last.o ? '收涨' : last.c < last.o ? '收跌' : '收平'}至 ${nf(last.c)}${volume}。` : '';
+  const recent = closed.slice(-24);
+  const high = Math.max(...recent.map(bar => bar.h));
+  const low = Math.min(...recent.map(bar => bar.l));
+  let context = '';
+  if (recent.length === 24 && last) {
+    const highIndex = recent.findIndex(bar => bar.h === high);
+    const lowIndex = recent.findIndex(bar => bar.l === low);
+    context = highIndex > lowIndex
+      ? `过去 24 小时，${deskMarket.symbol} 从 ${nf(low)} 反弹至 ${nf(high)}，${px < high ? '随后回落' : '现价已越过前高'}。`
+      : `过去 24 小时，${deskMarket.symbol} 从 ${nf(high)} 下探至 ${nf(low)}，${px > low ? '随后回升' : '现价已低于前低'}。`;
+    if (highIndex === lowIndex) context = `过去 24 小时，${deskMarket.symbol} 波动区间为 ${nf(low)}–${nf(high)}。`;
+  }
+  const floor = bottom.primary?.price, ceiling = top.primary?.price;
+  const scenarios = [];
+  const active = window.BoxTheory?.detect(closed.slice(-140)).active;
+  const inBox = active && px >= active.low && px <= active.top;
+  if (inBox) {
+    scenarios.push({
+      id: 'range', name: '箱内震荡', band: [active.low, active.top],
+      text: `1H 箱体下沿 ${nf(active.low)}，上沿 ${nf(active.top)}。收盘离开箱体后，重新评估震荡情景。`,
+    });
+  } else if (floor && ceiling) {
+    scenarios.push({
+      id: 'range', name: '区间观察', band: [floor, ceiling], tentative: true,
+      text: `关注 ${nf(floor)} 和 ${nf(ceiling)}。1H 尚无覆盖现价的已确认箱体，先观察边界反应。`,
+    });
+  }
+  const livePlans = currentPlans.map(plan => scenarioForPlan(plan));
+  scenarios.push(...livePlans);
+  if (floor && ceiling) {
+    scenarios.push({
+      id: 'rebound', name: '支撑反弹', via: floor, destination: ceiling,
+      text: `若回踩 ${nf(floor)} 后收回支撑上方，观察能否反弹至 ${nf(ceiling)}。收盘失守支撑则取消该情景。`,
+    }, {
+      id: 'reject', name: '压力回落', via: ceiling, destination: floor,
+      text: `若反抽 ${nf(ceiling)} 受阻，观察下方 ${nf(floor)}。收盘站上压力则取消该情景。`,
+    });
+    const outer = d.levels.map(item => item.price).filter(v => v > ceiling).sort((a,b) => a-b)[0];
+    if (outer) scenarios.push({
+      id: 'falseBreak', name: '假突破', via: outer, returnLevel: ceiling, destination: floor,
+      text: `若上试 ${nf(outer)} 后重新收回 ${nf(ceiling)} 下方，观察回落至 ${nf(floor)} 的可能。站稳压力上方则取消。`,
+    });
+  }
+  const locked = deskPlanState.locked && deskPlanState.snapshot;
+  if (locked && Array.isArray(locked.targets)) scenarios.push(scenarioForPlan(locked, true));
+  const position = floor && ceiling
+    ? (px - floor <= ceiling - px
+      ? `现价 ${nf(px)} 更靠近支撑，先看 ${nf(floor)} 能否守住。`
+      : `现价 ${nf(px)} 更靠近压力，先看能否站上 ${nf(ceiling)}。`) : '';
+  return {
+    source: `${deskMarket.symbol} / USDT 现货 · ${clock(d.source.quoteAt)} 快照`, story: position + context + movement,
+    resistance: top.prices, support: bottom.prices, floor, ceiling, scenarios,
+  };
+}
+
+let outlookSource = 'live';
+let chartMode = 'structure';
+let outlookChoice = 'range';
+const modeNames = { structure: '结构分析', projection: '行情推演', risk: '多空预案' };
+
+function briefTitle(quoteAt) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(quoteAt);
+  const part = key => parts.find(item => item.type === key).value;
+  const hour = Number(part('hour'));
+  const period = hour < 6 ? '凌晨' : hour < 11 ? '早间' : hour < 14 ? '午间' : hour < 18 ? '午后' : '晚间';
+  return `${part('month')}.${part('day')} ${period}行情观点`;
+}
+
+// 正文独立于当前图层。止损、确认周期与目标沿用现货预案，不套用原帖数字。
+function liveBrief(view) {
+  const price = value => `<b>${nf(value)}</b>`;
+  const lines = [];
+  const line = (id, title, body) => {
+    lines.push(`<button type="button" data-brief="${id}"><strong>${title}</strong>${body}</button>`);
+  };
+  const planLine = (id, title, condition) => {
+    const plan = currentPlans.find(item => item.id === id);
+    if (!plan || planStatus(plan, data) === 'expired') return;
+    const targets = plan.targets.filter(Number.isFinite).map(price);
+    const direction = plan.side === 'long' ? '向上看' : '向下看';
+    const basis = plan.targetBasis === 'projection' ? '按风险倍数推算，目标为' : direction;
+    const goal = targets.length ? `${basis} ${targets.join('、')}` : '目标待定';
+    const stop = Number.isFinite(plan.stop) ? `止损 ${price(plan.stop)}` : '止损待定';
+    line(id, title, `${condition(plan)}，${goal}。${stop}。`);
+  };
+  planLine('C', '突破看多', p => `若 4 小时收在 ${price(p.entryLow)} 上方，且成交量超过前 4 根均量`);
+  planLine('B', '跌破看空', p => `若 4 小时收盘跌破 ${price(p.entryLow)}`);
+  if (view.scenarios.some(item => item.id === 'rebound')) {
+    line('rebound', '回踩支撑', `回踩 ${price(view.floor)} 后若收回该位上方，先看 ${price(view.ceiling)}。收盘失守支撑，反弹思路失效。`);
+  }
+  planLine('A', '反弹遇阻', p => `若反抽 ${price(p.entryLow)}–${price(p.entryHigh)}，1 小时转弱且 15 分钟收盘确认`);
+  const trap = view.scenarios.find(item => item.id === 'falseBreak');
+  if (trap) {
+    line('falseBreak', '假突破', `上探 ${price(trap.via)} 后若收回 ${price(trap.returnLevel)} 下方，留意回落至 ${price(trap.destination)}。站稳压力上方则失效。`);
+  }
+  const range = view.scenarios.find(item => item.id === 'range');
+  if (range && !range.tentative) {
+    line('range', '箱体震荡', `1 小时仍在 ${price(range.band[0])}–${price(range.band[1])} 箱体内，收盘越过边界后重新判断。`);
+  }
+  return lines.join('');
+}
+
+function renderBrief(view, post, selected) {
+  // 断线时展示明确标注的历史文字，不把历史价位传给实时图表。
+  if (!view && deskMarket.symbol !== 'ETH') {
+    setText($('#briefTitle'), deskMarket.symbol + ' 行情观点');
+    setText($('#outlookSource'), deskMarket.symbol + ' / USDT 现货');
+    setText($('#outlookStory'), '等待最新报价和已收盘 K 线。');
+    for (const id of ['#outlookChoices', '#outlookLevels', '#outlookThesis']) $(id).replaceChildren();
+    return;
+  }
+  const historical = post || !view;
+  const article = historical ? postOutlook() : view;
+  setText($('#briefTitle'), historical ? '12.18 午间行情观点' : briefTitle(data.source.quoteAt));
+  setText($('#outlookSource'), post ? article.source :
+    !view ? '实时观点暂停 · 以下为 12.18 历史原帖，非当前行情' : view.source + ' · 北京时间');
+  setText($('#outlookStory'), article.story);
+  $('#postBrief').hidden = !historical;
+  setHtmlIf($('#outlookChoices'), historical ? '' : liveBrief(view));
+  const levels = (label, prices, type, main) => {
+    const cells = prices.map(p => `<b class="${p === main ? 'principal' : ''}">${historical ? p : nf(p)}</b>`);
+    return `<div class="${type}"><span>${label}</span>${cells.join('') || '—'}</div>`;
+  };
+  setHtmlIf($('#outlookLevels'), levels('上方压力', article.resistance, 'ceiling', article.ceiling)
+    + levels('下方支撑', article.support, 'floor', article.floor));
+  for (const button of document.querySelectorAll('#outlook [data-brief]')) {
+    const focused = chartMode !== 'structure' && selected?.id === button.dataset.brief;
+    button.setAttribute('aria-pressed', String(focused));
+  }
+  const thesis = $('#outlookThesis');
+  if (chartMode === 'risk' && selected) {
+    setText(thesis, selected.validUntil <= Date.now() ? '所选点位已过期，请切换至最新预案。'
+      : (selected.id === 'locked' ? '锁定快照 · ' : '盈亏图 · ') + selected.text);
+  } else if (historical) {
+    setText(thesis, '以上为原帖观点。点击任一条，在图上查看对应情景。');
+  } else if (chartMode === 'projection' && selected && !document.querySelector('#outlookChoices [aria-pressed="true"]')) {
+    setText(thesis, selected.text);
+  } else {
+    setText(thesis, '以上为条件推演。点击正文看图，完整确认条件和扣费后盈亏比见预案。');
   }
 }
 
-function renderMarketLevels(d) {
-  const nearest = d.nearest || {};
-  const resistance = nearest.res;
-  const support = nearest.sup;
-  setText($('#marketResistance'), resistance ? `${nf(resistance.price)} · ${(resistance.sources || []).join(' / ')}` : '暂无附近阻力');
-  setText($('#marketSupport'), support ? `${nf(support.price)} · ${(support.sources || []).join(' / ')}` : '暂无附近支撑');
+function renderOutlook() {
+  const post = outlookSource === 'post';
+  const active = post || (data && isFreshReview(data) && !$('#main').classList.contains('is-stale'));
+  const view = active ? (post ? postOutlook() : liveOutlook(data)) : null;
+  if (post && data) {
+    const { top, bottom } = outlookLevels(data);
+    renderMarketLevels(top, bottom);
+  }
+  const scenarios = (view?.scenarios || []).filter(item => {
+    if (chartMode === 'risk') return Number.isFinite(item.stop) && item.targets?.length;
+    return item.id !== 'example' && item.id !== 'locked';
+  });
+  const selected = scenarios.find(item => item.id === outlookChoice) || scenarios[0];
+  renderBrief(view, post, selected);
+  const bar = $('#sceneBar');
+  bar.hidden = chartMode === 'structure' || !selected;
+  const key = JSON.stringify([chartMode, outlookSource, scenarios.map(item => [item.id, item.name])]);
+  if (bar.dataset.key !== key) {
+    bar.innerHTML = scenarios.map(item => `<button type="button" data-scene="${esc(item.id)}">${esc(item.name)}</button>`).join('');
+    bar.dataset.key = key;
+  }
+  for (const button of bar.children) button.setAttribute('aria-pressed', String(button.dataset.scene === selected?.id));
+  const verdict = $('#verdict');
+  verdict.hidden = post;
+  if (!post && active && currentPlans.length) {
+    const plan = currentPlans.find(item => item.id === selected?.id) || currentSelectedPlan;
+    renderVerdict(data, plan, planStatus(plan, data));
+    if (selected?.id === 'locked') verdict.hidden = true;
+  }
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === chartMode));
+  }
+  for (const button of document.querySelectorAll('.source-options button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.source === outlookSource));
+  }
+  MarketChart.outlook(view ? { ...view, selected, post, mode: chartMode, title: modeNames[chartMode] } : null);
 }
 
-/* ────────────────────────── 决策卡 ────────────────────────── */
-function renderVerdict(d) {
-  const v = d.decision;
-  const el = $('#verdict');
-  const toneClass = v.tone === 'short' ? 'verdict--short' : v.tone === 'long' ? 'verdict--long' : 'verdict--wait';
-  const actClass = String(v.state || '').startsWith('act') ? ' verdict--act' : '';
-  el.className = 'verdict ' + toneClass + actClass;
+function changeMode(mode, choice) {
+  chartMode = mode;
+  outlookChoice = choice || (mode === 'risk' ? (deskPlanState.locked ? 'locked' : deskPlanState.id) : 'range');
+  $('#chartDetail').open = true;
+  renderOutlook();
+  MarketChart.showOutlook();
+}
 
-  setText($('#v-label'), v.label);
-  setText($('#v-headline'), v.headline);
-  setText($('#v-sub'), v.sub);
-  setText($('#v-todo'), v.todo);
-
-  // 只按“状态”判断是否播报：todo 里的点位每 20 秒漂移，不能拿它当变化信号
-  const key = `${v.label}|${v.headline}`;
-  if (key !== verdictKey) {
-    const isFirst = verdictKey === null;
-    verdictKey = key;
-    if (!isFirst) announce(`${v.label}：${v.headline}`);
+$('.market-stage').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.mode) changeMode(button.dataset.mode);
+  if (button.dataset.source) {
+    outlookSource = button.dataset.source;
+    changeMode(chartMode);
   }
+  if (button.dataset.brief) {
+    if (button.closest('#postBrief')) outlookSource = 'post';
+    changeMode('projection', button.dataset.brief);
+    if (matchMedia('(max-width: 939px)').matches) $('#chartDetail').scrollIntoView({ block: 'start' });
+    return;
+  }
+  if (button.dataset.scene) {
+    changeMode(chartMode === 'structure' ? 'projection' : chartMode, button.dataset.scene);
+    if (button.closest('#outlook') && matchMedia('(max-width: 939px)').matches) {
+      $('#chartDetail').scrollIntoView({ block: 'start' });
+    }
+  }
+});
 
-  const s = d.stats;
-  const bias = d.review && d.review.regime.bias;
-  const dirText = bias === 'down' ? '日内偏空' : bias === 'up' ? '日内偏多' : '日内分歧';
-  const dirClass = bias === 'down' ? 'light--bear' : bias === 'up' ? 'light--bull' : '';
+document.addEventListener('pointerdown', event => {
+  const menu = $('.chart-options');
+  if (!menu.contains(event.target)) menu.open = false;
+});
+$('.chart-options').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector('summary').focus();
+  }
+});
 
-  const gap = v.gap;
-  const atLevel = gap != null && Math.abs(gap) < 0.35;
-  const posText = atLevel ? '已在关键位' : gap == null ? '—' : `还差 ${nf(Math.abs(gap), 1)}%`;
-  const posClass = atLevel ? 'light--on' : '';
-
-  const confirmed = d.plans.some(p => p.confirmation && p.confirmation.met);
-  const timingText = confirmed ? '研究条件满足' : '收盘待确认';
-  const timingClass = confirmed ? 'light--on' : '';
-
-  const lightsHtml = [
-    `<li class="light ${dirClass}"><i></i>方向 <b>${dirText}</b></li>`,
-    `<li class="light ${posClass}"><i></i>位置 <b>${posText}</b></li>`,
-    `<li class="light ${timingClass}"><i></i>时机 <b>${timingText}</b></li>`,
-  ].join('');
-  if (lightsHtml !== lightsSig) {
-    lightsSig = lightsHtml;
-    $('#v-lights').innerHTML = lightsHtml;
+function renderMarketLevels(top, bottom) {
+  for (const [selector, level] of [['#marketResistance', top.primary], ['#marketSupport', bottom.primary]]) {
+    const node = $(selector);
+    setText(node, level ? nf(level.price) : '—');
+    node.title = (level?.sources || []).join(' / ');
   }
 }
 
-/* ────────────────────────── 下单清单 ────────────────────────── */
-// 与卡片一一对应的可执行参数，供「采用方案」读取（每轮渲染刷新）
+function renderVerdict(d, plan, status) {
+  const bias = d.review.regime.bias;
+  const direction = { up: '日内偏多', down: '日内偏空' }[bias] || '日内分歧';
+  const ready = isFreshReview(d) && !document.body.classList.contains('is-stale');
+  const checks = plan?.confirmation?.checks || [];
+  const pending = checks.filter(check => !check.ok);
+  const headline = ready ? direction : '暂停判读';
+  const label = { observe: '进入观察区', waiting: '等待确认', confirmed: '条件已满足', expired: '点位已到期', unknown: '数据待核验' };
+  const state = ready && plan ? label[status] : '数据待核验';
+  setText($('#v-headline'), headline);
+  setText($('#v-label'), state);
+  let summary = '等待报价和已收盘 K 线恢复';
+  let next = d.review.quality.issues.join('，');
+  if (ready && plan) {
+    summary = `${deskPlanState.locked ? "最新" : ""}预案 ${plan.id} · ${plan.name}　已满足 ${checks.length - pending.length}/${checks.length} 项`;
+    const cost = !Number.isFinite(plan.netRR) ? '请检查测算参数' : plan.netRR < 2 ? '首目标净盈亏比未达 2:1' : '';
+    next = pending.length ? `待确认 · ${pending[0].text}` : '收盘条件已满足，待复核账户风险';
+    if (cost) next += '。' + cost;
+    if (status === 'expired') next = '点位已到期，请对照最新预案。';
+  }
+  const structureLabel = { A: '1H 测试入场区', B: '4H 跌破', C: '4H 放量突破' };
+  const labels = ['周期同向', '15m 两次收盘', '1H 动能', structureLabel[plan?.id], '现价在区间内'];
+  setHtmlIf($('#v-checks'), !ready || status === 'expired' ? '' : checks.map((check, index) => {
+    const state = check.ok ? '已满足' : '待确认';
+    return `<li class="${check.ok ? 'met' : 'pending'}" title="${esc(check.text)}">
+      <span aria-hidden="true">${check.ok ? '✓' : '○'}</span><span class="sr-only">${state}，</span>${esc(labels[index] || check.text)}
+    </li>`;
+  }).join(''));
+  setText($('#v-sub'), summary);
+  setText($('#v-todo'), next);
+  const key = `${headline} · ${state}`;
+  if (key !== verdictKey && verdictKey) announce(key);
+  verdictKey = key;
+}
+
 let currentPlans = [];
-const DESK_PLAN_KEY = 'ethDeskPlanV1';
-const PLAN_EVENT_KEY = 'ethDeskPlanEventsV1';
+const DESK_PLAN_KEY = deskMarket.key('ethDeskPlanV1');
+const PLAN_EVENT_KEY = deskMarket.key('ethDeskPlanEventsV1');
 let deskPlanState = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(DESK_PLAN_KEY) || 'null');
@@ -477,7 +769,7 @@ let planStates = (() => {
 let planStatusBaseline = false;
 let hasPlanStatusHistory = Object.keys(planStates).length > 0;
 let currentSelectedPlan = null;
-const PLAN_NOTIFY_KEY = 'ethDeskPlanNotifyV1';
+const PLAN_NOTIFY_KEY = deskMarket.key('ethDeskPlanNotifyV1');
 let planNotificationsEnabled = localStorage.getItem(PLAN_NOTIFY_KEY) === 'true';
 let planToastTimer = null;
 // 卡片只建一次，之后按字段更新：5 秒一次 innerHTML 重建会丢选区、也会抖动布局
@@ -487,7 +779,7 @@ let cardIds = '';
 function renderPlans(d) {
   const costInput = PlanReview.costInput();
 
-  const adoptable = [];
+  const plans = [];
   const views = d.plans.map((p, i) => {
     const id = p.id || String.fromCharCode(65 + i);
     const sideCls = p.side === 'short' ? 'short' : 'long';
@@ -497,28 +789,24 @@ function renderPlans(d) {
     const entryText = p.entryLow === p.entryHigh ? nf(p.entryLow) : `${nf(p.entryLow)} – ${nf(p.entryHigh)}`;
     const tg = p.targets || [];
     const math = TradeRisk.size(p, costInput);
-    const tgText = tg.length
-      ? tg
-          .map((t) => {
-            const targetMath = TradeRisk.size({ ...p, targets: [t] }, costInput);
-            return `${nf(t)}<span class="muted"> 净 ${nf(targetMath.netRR, 1)}R</span>`;
-          })
-          .join('<span class="muted"> · </span>')
-      : '—';
+    const tgText = tg.map((target, index) => {
+      const targetMath = TradeRisk.size({ ...p, targets: [target] }, costInput);
+      return `<div><span>目标 ${index + 1}</span><b>${nf(target)}</b><span>净 ${nf(targetMath.netRR, 1)}R</span></div>`;
+    }).join('') || '暂无目标';
 
     const qty = math.valid ? math.qty : 0;
     let sizeInner = `<span class="muted">${esc(math.errors.join('；'))}</span>`;
     if (qty) {
-      sizeInner = `<span>参考 <b>${qty}</b> ETH · 名义 ${nf(math.notional, 0)} USDT${math.cashLimited ? '（已按不加杠杆限制）' : ''}</span>
+      sizeInner = `<span>参考 <b>${qty}</b> ${deskMarket.symbol} · 名义 ${nf(math.notional, 0)} USDT${math.cashLimited ? '（已按不加杠杆限制）' : ''}</span>
         <span>预计止损损失 ≈<b>${nf(math.worstLoss)}</b> USDT <em>含预计成本 ${nf(math.estimatedStopCosts)}</em></span>`;
     }
 
-    adoptable[i] = {
+    plans[i] = {
       ...p,
       id,
       side: p.side,
-      entry: Math.round(entryMid * 100) / 100,
-      stop: Math.round(p.stop * 100) / 100,
+      entry: Number(entryMid.toFixed(deskMarket.digits)),
+      stop: p.stop,
       qty,
       range: p.entryLow !== p.entryHigh,
       netRR: math.netRR,
@@ -530,23 +818,19 @@ function renderPlans(d) {
       id,
       sideCls,
       sideText,
-      tag: p.tag,
       name: p.name,
       entryText,
       stopHtml: `${nf(p.stop)} <span class="muted">${signed(stopPct, 1)}%</span>`,
       tgText,
       rrText: `${nf(math.netRR, 2)} : 1${math.valid && !math.meetsRR ? ' · 未达 2:1' : ''}`,
       sizeInner,
-      confirmationText: p.confirmation && p.confirmation.met ? '研究条件满足，未获实盘准入' : '等待已收盘条件确认',
       noteHtml: `触发：<span>${esc(p.trigger)}</span><br />失效条件：<span>${esc(p.invalidate)}</span>${p.targetBasis === 'projection' ? '<br />目标为 R 倍数投影，尚无结构位依据' : ''}`,
-      takeLabel: `检查预案 ${id}`,
-      canTake: true,
     };
   });
 
-  currentPlans = adoptable;
+  currentPlans = plans;
   updatePlanStatuses(d);
-  selectDashboardPlan(d, costInput);
+  selectDashboardPlan(d);
   renderSelectedPlanState();
   views.forEach(view => {
     const plan = currentPlans.find(item => item.id === view.id);
@@ -558,12 +842,12 @@ function renderPlans(d) {
     view.canTake = !!(view.selected && view.status === 'confirmed' && isFreshReview(d) && !lockedExpired);
     view.takeLabel = '复核';
     view.confirmationText = ({ waiting: '等待条件确认', observe: '已进入观察区间', confirmed: '研究条件满足，等待人工复核', expired: '点位已到期，原点位保留', unknown: '数据待核验，状态暂不更新' })[view.status];
-    view.watchLabel = view.selected ? (view.locked ? '已锁定 · 解锁' : '当前关注 · 锁定') : `关注预案 ${view.id}`;
+    view.watchLabel = view.selected ? (view.locked ? '解除锁定' : '锁定点位') : '关注并锁定';
   });
   paintCards(views);
   $('#plans').dataset.reviewGate = views.some(view => view.selected && view.canTake) ? 'open' : 'closed';
   renderFocusState(d);
-  renderDrift();
+  renderOutlook();
   PlanReview.render(d, currentPlans);
 }
 
@@ -648,14 +932,14 @@ function notifyPlanTransition(plan, status, eventAt) {
   if (document.hidden && (!planNotificationsEnabled || !('Notification' in window) || Notification.permission !== 'granted')) return;
   const key = `${plan.id}|${status}|${eventAt}`;
   let seen = [];
-  try { seen = JSON.parse(localStorage.getItem('ethDeskPlanNotifiedV1') || '[]'); } catch { /* start fresh */ }
+  try { seen = JSON.parse(localStorage.getItem(deskMarket.key('ethDeskPlanNotifiedV1')) || '[]'); } catch { /* start fresh */ }
   if (seen.includes(key)) return;
   seen = [...seen, key].slice(-80);
-  try { localStorage.setItem('ethDeskPlanNotifiedV1', JSON.stringify(seen)); } catch { /* show the in-page notice */ }
+  try { localStorage.setItem(deskMarket.key('ethDeskPlanNotifiedV1'), JSON.stringify(seen)); } catch { /* show the in-page notice */ }
   const title = `预案 ${plan.id} 条件已确认`;
   const body = `${plan.name} · ${nf(plan.entryLow)}–${nf(plan.entryHigh)} · 请复核`;
   if (document.hidden) {
-    try { new Notification(title, { body, tag: key }); } catch { /* browser may block notifications */ }
+    try { new Notification(deskMarket.symbol + " · " + title, { body, tag: deskMarket.key(key) }); } catch { /* browser may block notifications */ }
   } else {
     const toast = $('#planToast');
     toast.textContent = `${title}：${body}`;
@@ -695,16 +979,16 @@ function renderFocusState(snapshot) {
   const pointsChanged = saved && current && (saved.name !== current.name || saved.tag !== current.tag || saved.side !== current.side ||
     saved.entryLow !== current.entryLow || saved.entryHigh !== current.entryHigh || saved.stop !== current.stop ||
     saved.targets[0] !== current.targets[0] || saved.netRR !== current.netRR);
-  if (saved && pointsChanged) {
-    const lockedAt = saved.lockedAt ? clock(saved.lockedAt) : '—';
-    const sourceAt = saved.sourceAt ? clock(saved.sourceAt) : '—';
-    const compact = `锁 ${lockedAt} · 旧 ${nf(saved.entryLow)}–${nf(saved.entryHigh)} / ${nf(saved.stop)} / ${nf((saved.targets || [])[0])} / ${nf(saved.netRR, 2)}R → 新 ${nf(current.entryLow)}–${nf(current.entryHigh)} / ${nf(current.stop)} / ${nf((current.targets || [])[0])} / ${nf(current.netRR, 2)}R`;
-    const full = `锁定 ${saved.name}，K 线截止 ${sourceAt}；区间 ${nf(saved.entryLow)}–${nf(saved.entryHigh)}，止损 ${nf(saved.stop)}，首目标 ${nf((saved.targets || [])[0])}，净盈亏比 ${nf(saved.netRR, 2)}:1。当前 ${current.name}：区间 ${nf(current.entryLow)}–${nf(current.entryHigh)}，止损 ${nf(current.stop)}，首目标 ${nf((current.targets || [])[0])}，净盈亏比 ${nf(current.netRR, 2)}:1。`;
-    points.innerHTML = `<span title="${esc(full)}">${esc(compact)}</span>`;
+  if (saved) {
+    const row = (title, item) => {
+      const range = item.entryLow === item.entryHigh ? nf(item.entryLow) : `${nf(item.entryLow)}–${nf(item.entryHigh)}`;
+      return `<div class="point-row"><b>${title}</b><span>区间 ${range}</span><span>止损 ${nf(item.stop)}</span><span>首目标 ${nf(item.targets[0])}</span><span>净盈亏比 ${nf(item.netRR)}:1</span></div>`;
+    };
+    const lockedAt = saved.lockedAt ? clock(saved.lockedAt) : '';
+    const sourceAt = saved.sourceAt ? ` · K 线截止 ${clock(saved.sourceAt)}` : '';
+    points.innerHTML = row(`锁定 ${lockedAt}${sourceAt}`, saved) + (pointsChanged ? row('最新点位', current) : '');
   } else {
-    const shown = saved || current;
-    const summary = `${saved ? `锁定快照 · ${saved.lockedAt ? `锁定 ${clock(saved.lockedAt)} · ` : ''}${saved.sourceAt ? `K 线截止 ${clock(saved.sourceAt)} · ` : ''}` : ''}区间 ${nf(shown.entryLow)}–${nf(shown.entryHigh)} · 止损 ${nf(shown.stop)} · 第一目标 ${nf((shown.targets || [])[0])} · 净盈亏比 ${nf(shown.netRR, 2)}:1${livePlan ? '' : ' · 当前版本暂不可用'}`;
-    points.innerHTML = `<span title="${esc(summary)}">${esc(summary)}</span>`;
+    points.textContent = '';
   }
   const other = livePlan && currentPlans
     .filter(item => item.id !== plan.id && planStatus(item, snapshot) !== 'expired')
@@ -754,30 +1038,27 @@ const setHtmlIf = (el, html) => {
 function cardHtml(v) {
   return `<article class="card ${v.primary ? 'card--primary' : ''}" data-plan="${esc(v.id)}">
         <div class="card__top">
-          <div>
-            <span class="card__tag" data-f="tag">${esc(v.tag)}</span>
-            <span class="card__id" data-f="id">方案 ${esc(v.id)}</span>
-            <h3 class="card__name" data-f="name">${esc(v.name)}</h3>
-          </div>
+          <h3 class="card__name"><span class="card__id" data-f="id">${esc(v.id)}</span><span data-f="name">${esc(v.name)}</span></h3>
           <span class="card__side card__side--${v.sideCls}" data-f="side">${v.sideText}</span>
         </div>
-        <dl class="card__rows">
-          <div class="row"><dt>区间</dt><dd data-f="entry">${v.entryText}</dd></div>
-          <div class="row row--big"><dt>止损</dt><dd data-f="stop">${v.stopHtml}</dd></div>
-          <div class="row"><dt>目标</dt><dd data-f="targets">${v.tgText}</dd></div>
-          <div class="row"><dt>净盈亏比</dt><dd data-f="rr">${v.rrText}</dd></div>
-        </dl>
-        <div class="card__size" data-f="size">${v.sizeInner}</div>
         <p class="card__confirmation" data-f="confirmation">${v.confirmationText}</p>
-        <details class="card__conditions"><summary>触发与失效条件</summary><p class="card__note" data-f="note">${v.noteHtml}</p></details>
-        <div class="card__actions"><button type="button" class="card__watch" data-watch="${v.id}">${esc(v.watchLabel)}</button><button type="button" class="card__take" data-i="${v.i}"${v.canTake ? '' : ' hidden'}>${v.takeLabel}</button></div>
+        <dl class="card__rows">
+          <div class="row"><dt>入场区间</dt><dd data-f="entry">${v.entryText}</dd></div>
+          <div class="row"><dt>止损</dt><dd data-f="stop">${v.stopHtml}</dd></div>
+          <div class="row"><dt>首目标净盈亏比</dt><dd data-f="rr">${v.rrText}</dd></div>
+        </dl>
+        <div class="plan-targets" data-f="targets">${v.tgText}</div>
+        <details class="card__conditions"><summary>触发、失效与仓位测算</summary>
+          <p class="card__note" data-f="note">${v.noteHtml}</p>
+          <div class="card__size" data-f="size">${v.sizeInner}</div>
+        </details>
+        <div class="card__actions"><button type="button" class="card__preview" data-preview="${v.id}">查看盈亏图</button><button type="button" class="card__watch" data-watch="${v.id}">${esc(v.watchLabel)}</button><button type="button" class="card__take" data-i="${v.i}"${v.canTake ? '' : ' hidden'}>${v.takeLabel}</button></div>
       </article>`;
 }
 
 function updateCard(el, v) {
   el.classList.toggle('card--primary', v.primary);
-  setTextIf(el.querySelector('[data-f="tag"]'), v.tag);
-  setTextIf(el.querySelector('[data-f="id"]'), `方案 ${v.id}`);
+  setTextIf(el.querySelector('[data-f="id"]'), v.id);
   setTextIf(el.querySelector('[data-f="name"]'), v.name);
   const side = el.querySelector('[data-f="side"]');
   if (side) {
@@ -819,93 +1100,14 @@ function paintCards(views) {
   views.forEach((v, i) => updateCard(cardEls[i], v));
 }
 
-/* ── 采用方案：把判断直接落成持仓表单里的四个值 ─────────────── */
-
-const ADOPT_KEY = 'ethAdoptedPlan';
-let adopted = (() => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(ADOPT_KEY) || 'null');
-    return raw && raw.id ? raw : null;
-  } catch {
-    return null;
-  }
-})();
-
-function saveAdopted(snap) {
-  adopted = snap;
-  if (!snap) driftShown = false;
-  try {
-    if (snap) localStorage.setItem(ADOPT_KEY, JSON.stringify(snap));
-    else localStorage.removeItem(ADOPT_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-// 点位每轮都在抖：小于半个点的变化不值得打断用户；已显示时用更小的阈值收回
-const DRIFT_ENTER = 0.5;
-const DRIFT_EXIT = 0.25;
-let driftShown = false;
-
-/** 方案每 20 秒漂移一次：采用时的快照和当前值不一致，就要说出来 */
-function renderDrift() {
-  const box = $('#drift');
-  if (!box) return;
-  if (!adopted) {
-    box.hidden = true;
-    return;
-  }
-  const idx = currentPlans.findIndex((p) => p.id === adopted.id);
-  if (idx < 0) {
-    box.hidden = true;
-    return;
-  }
-  const now = currentPlans[idx];
-  const baseEntry = adopted.ignoredEntry ?? adopted.entry;
-  const baseStop = adopted.ignoredStop ?? adopted.stop;
-  const dEntry = +(now.entry - baseEntry).toFixed(2);
-  const dStop = +(now.stop - baseStop).toFixed(2);
-  const moved = Math.max(Math.abs(dEntry), Math.abs(dStop));
-  if (driftShown ? moved < DRIFT_EXIT : moved < DRIFT_ENTER) {
-    driftShown = false;
-    box.hidden = true;
-    return;
-  }
-  driftShown = true;
-  const bits = [];
-  if (Math.abs(dEntry) >= DRIFT_EXIT) bits.push(`入场 ${nf(baseEntry)} → ${nf(now.entry)}`);
-  if (Math.abs(dStop) >= DRIFT_EXIT) bits.push(`止损 ${nf(baseStop)} → ${nf(now.stop)}`);
-  box.hidden = false;
-  box.innerHTML = `<span><b>方案 ${esc(adopted.id)} 已变化</b>　${bits.join(
-    ' · '
-  )}　<em>采用于 ${clock(adopted.at)}</em></span>
-    <button type="button" class="btn btn--quiet" data-drift="apply">检查最新预案</button>
-    <button type="button" class="btn btn--quiet" data-drift="ignore">忽略</button>`;
-}
-
-$('#drift').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-drift]');
-  if (!btn || !adopted) return;
-  const idx = currentPlans.findIndex((p) => p.id === adopted.id);
-  if (idx < 0) return;
-  if (btn.dataset.drift === 'apply') {
-    adoptPlan(idx);
-  } else {
-    adopted.ignoredEntry = currentPlans[idx].entry;
-    adopted.ignoredStop = currentPlans[idx].stop;
-    saveAdopted(adopted);
-    driftShown = false;
-    $('#drift').hidden = true;
-  }
-});
-
-function adoptPlan(i) {
-  const plan = currentPlans[i];
-  if (!plan) return;
-  PlanReview.open(plan);
-}
-
 $('#cards').addEventListener('click', (e) => {
+  const preview = e.target.closest('[data-preview]');
+  if (preview) {
+    outlookSource = 'live';
+    changeMode('risk', preview.dataset.preview);
+    $('#chartDetail').scrollIntoView({ block: 'start' });
+    return;
+  }
   const watch = e.target.closest('.card__watch');
   if (watch) {
     const plan = currentPlans.find(item => item.id === watch.dataset.watch);
@@ -916,12 +1118,16 @@ $('#cards').addEventListener('click', (e) => {
       deskPlanState = { id: plan.id, locked: true, snapshot: planSnapshot(plan) };
     }
     persistDeskPlanState();
+    outlookSource = 'live';
+    chartMode = 'risk';
+    outlookChoice = deskPlanState.locked ? 'locked' : plan.id;
     renderPlans(data);
     return;
   }
   const btn = e.target.closest('.card__take');
   if (!btn) return;
-  adoptPlan(Number(btn.dataset.i));
+  const plan = currentPlans[Number(btn.dataset.i)];
+  if (plan) PlanReview.open(plan);
 });
 
 $('#plans').addEventListener('click', (e) => {
@@ -934,547 +1140,9 @@ $('#plans').addEventListener('click', (e) => {
   renderPlans(data);
 });
 
-/* ────────────────────────── 持仓监控与告警 ────────────────────────── */
-const POS_KEY = 'ethStructurePos';
-const firedIds = new Set();
-/** 每个告警第一次触发的时间：id → epoch ms。轮询刷新不能改它。 */
-const firedAt = new Map();
-/** 告警列表的渲染签名：值没变就不重写 DOM，免得读屏读到一半被冲掉 */
-let alertsSig = '';
-
-// 旧版本把一笔「示例空单」写成了默认值。精确匹配时丢弃，避免演示数据被当成真实持仓。
-const SEED_POS = { side: 'short', entry: 1674, stop: 1692.5, qty: 1 };
-const EMPTY_POS = { side: 'short', entry: null, stop: null, qty: null };
-
-function isSeedPos(p) {
-  return (
-    p &&
-    p.side === SEED_POS.side &&
-    p.entry === SEED_POS.entry &&
-    p.stop === SEED_POS.stop &&
-    (p.qty === SEED_POS.qty || p.qty == null)
-  );
-}
-
-let pos = (() => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
-    if (raw && isSeedPos(raw)) {
-      localStorage.removeItem(POS_KEY);
-      return { ...EMPTY_POS };
-    }
-    if (raw && raw.entry > 0 && raw.stop > 0 && Number.isFinite(raw.qty) && raw.qty >= 0) return raw;
-  } catch {
-    /* ignore */
-  }
-  // 没有持仓就是没有持仓：不再替用户编一笔
-  return { ...EMPTY_POS };
-})();
-
-function syncPosInputs() {
-  $('#pSide').value = pos.side;
-  $('#pEntry').value = pos.entry ?? '';
-  $('#pStop').value = pos.stop ?? '';
-  $('#pQty').value = pos.qty ?? '';
-}
-
-/** 表单自身的合法性：做空止损必须在上方、做多必须在下方，数量不能为负 */
-function posValidation() {
-  const { side, entry, stop, qty } = pos;
-  const filled = [entry, stop, qty].filter((v) => v !== null && v !== undefined).length;
-  if (!filled) return { state: 'empty' };
-  if (filled < 3) return { state: 'partial' };
-  if (!(entry > 0)) return { state: 'bad', msg: '入场价需要大于 0', field: 'pEntry' };
-  if (!(stop > 0)) return { state: 'bad', msg: '止损价需要大于 0', field: 'pStop' };
-  if (!(qty >= 0)) return { state: 'bad', msg: '数量需要 ≥ 0（ETH）', field: 'pQty' };
-  if (side === 'short' && !(stop > entry)) return { state: 'bad', msg: '做空的止损要高于入场价', field: 'pStop' };
-  if (side === 'long' && !(stop < entry)) return { state: 'bad', msg: '做多的止损要低于入场价', field: 'pStop' };
-  if (qty === 0) return { state: 'flat' };
-  return { state: 'live' };
-}
-
-/** 错误提示与 aria-invalid 只出现在真正出错的那个字段上 */
-function renderPosValidation(v = posValidation()) {
-  const box = $('#posErr');
-  const bad = v.state === 'bad';
-  if (box) {
-    box.hidden = !bad;
-    box.textContent = bad ? v.msg : '';
-  }
-  ['pEntry', 'pStop', 'pQty'].forEach((id) => {
-    const el = $('#' + id);
-    if (!el) return;
-    if (bad && v.field === id) el.setAttribute('aria-invalid', 'true');
-    else el.removeAttribute('aria-invalid');
-  });
-}
-
-function readPosInputs() {
-  const num = (id) => {
-    const raw = $('#' + id).value.trim();
-    return raw === '' ? null : Number(raw);
-  };
-  pos = {
-    side: $('#pSide').value,
-    entry: num('pEntry'),
-    stop: num('pStop'),
-    qty: num('pQty'),
-  };
-  const v = posValidation();
-  // 只有合法持仓 / 明确平仓才落盘：半成品和非法组合不进历史
-  if (v.state === 'live' || v.state === 'flat') {
-    localStorage.setItem(POS_KEY, JSON.stringify(pos));
-  }
-  return v;
-}
-
-function positionMath(d) {
-  const px = d.price.last;
-  const short = pos.side === 'short';
-  const risk = Math.abs(pos.stop - pos.entry);
-  const profitPts = short ? pos.entry - px : px - pos.entry;
-  const qty = Number(pos.qty) || 0;
-  const remain = short ? pos.stop - px : px - pos.stop;
-  return {
-    px,
-    short,
-    risk,
-    profitPts,
-    r: risk > 0 ? profitPts / risk : 0,
-    pnl: profitPts * qty,
-    remain,
-    remainPct: (remain / px) * 100,
-    valid: risk > 0 && Number.isFinite(px),
-  };
-}
-
-function renderPosition(d) {
-  const el = $('#position');
-  if (!el) return;
-  const m = positionMath(d);
-  const vp = posValidation();
-  if (vp.state === 'bad') {
-    el.className = 'position';
-    $('#posStats').innerHTML = `<div class="pos-empty pos-empty--bad">
-      <b>先修正上面的字段</b>
-      <span>改对之后，这里会立刻恢复浮盈亏、R 倍数和告警。</span>
-    </div>`;
-    return;
-  }
-  const live = Number.isFinite(pos.entry) && Number.isFinite(pos.stop) && pos.qty > 0;
-  // 有仓位时把监控放在方案前面；空仓时放在后面。移动 DOM 节点而不是用 order，
-  // 否则视觉顺序变了、Tab 顺序没变。
-  const mainEl = document.getElementById('main');
-  const plansEl = mainEl && mainEl.querySelector('.plans');
-  if (mainEl && plansEl && mainEl.contains(el)) {
-    const posFirst = el.nextElementSibling === plansEl;
-    if (live && !posFirst) mainEl.insertBefore(el, plansEl);
-    if (!live && posFirst) mainEl.insertBefore(el, plansEl.nextElementSibling);
-  }
-  el.className = 'position' + (live ? ' position--live' : '');
-  if (!live) {
-    const hasDraft = Number.isFinite(pos.entry) && Number.isFinite(pos.stop) && pos.entry > 0 && pos.stop > 0;
-    $('#posStats').innerHTML = hasDraft
-      ? `<div class="pos-empty">
-          <b>已标记平仓</b>
-          <span>入场 ${nf(pos.entry)} · 止损 ${nf(pos.stop)} 仍然保留；点上方“撤销”可以回到持仓监控。</span>
-        </div>`
-      : `<div class="pos-empty pos-empty--none">
-          <b>还没有持仓记录</b>
-          <span>填入方向、入场、止损、数量后，这里显示浮盈亏、R 倍数与距止损距离。页面不会替你猜一笔仓位。</span>
-        </div>`;
-    return;
-  }
-  const pc = (v) => `${v > 0 ? '+' : ''}${nf(v, 2)}`;
-  const clsP = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
-  $('#posStats').innerHTML = `
-    <div><span>现价</span><b>${nf(m.px)}</b></div>
-    <div><span>浮盈亏</span><b class="${clsP(m.pnl)}">${pc(m.pnl)} USDT</b></div>
-    <div><span>盈亏（R）</span><b class="${clsP(m.r)}">${pc(m.r)}R</b></div>
-    <div><span>距止损</span><b>${nf(Math.abs(m.remainPct), 2)}%</b></div>
-    <div><span>距 1R</span><b>${nf(Math.abs((1 - m.r) * m.risk), 2)} 点</b></div>`;
-}
-
-/** 生成告警清单：每条带条件、当前是否触发、距离 */
-function buildAlerts(d) {
-  if (posValidation().state !== 'live') return [];
-  const m = positionMath(d);
-  if (!m.valid) return [];
-  const out = [];
-  const px = m.px;
-  const short = m.short;
-  const R = m.risk;
-  const stopHit = short ? px >= pos.stop : px <= pos.stop;
-  const nearStop = !stopHit && m.remain <= R * 0.35 && m.remain > 0;
-  const high = d.price.high24h;
-  const low = d.price.low24h;
-  const backToExtreme = short ? px >= high * 0.998 : px <= low * 1.002;
-  const sup = d.nearest && d.nearest.sup;
-  const res = d.nearest && d.nearest.res;
-  const h1ma = d.stats.h1 && d.stats.h1.ma20;
-
-  out.push({ id: 'stop', lvl: 'danger', k: '止损', x: `价格触及 ${nf(pos.stop)}，立即平仓`, fired: stopHit });
-  out.push({
-    id: 'near',
-    lvl: 'warn',
-    k: '接近止损',
-    x: `只差 ${nf(m.remain, 2)} 点（${nf(m.remainPct, 2)}%）到止损`,
-    fired: nearStop,
-  });
-  out.push({
-    id: 'extreme',
-    lvl: 'warn',
-    k: short ? '突破风险' : '破位风险',
-    x: short ? `回到 24 小时高点 ${nf(high)}，再站上就是突破` : `回到 24 小时低点 ${nf(low)}`,
-    fired: backToExtreme,
-  });
-  if (sup && short) {
-    out.push({
-      id: 'support',
-      lvl: 'ok',
-      k: '跌破支撑',
-      x: `支撑 ${nf(sup.price)} 失守，等 1 小时收盘确认后再移止损到成本`,
-      fired: px <= sup.price,
-    });
-  }
-  if (res && !short) {
-    out.push({ id: 'resist', lvl: 'ok', k: '触及阻力', x: `到达 ${nf(res.price)}，考虑减仓`, fired: px >= res.price });
-  }
-  if (h1ma && short) {
-    out.push({ id: 'ma20', lvl: 'ok', k: '跌破 MA20', x: `1H 均线 ${nf(h1ma)} 失守，动能转弱`, fired: px <= h1ma });
-  }
-  out.push({ id: 't1', lvl: 'ok', k: '1R 目标', x: '到 1R，减半仓并移止损到成本', fired: m.r >= 1 });
-  out.push({ id: 't2', lvl: 'ok', k: '2R 目标', x: '到 2R，再减一半', fired: m.r >= 2 });
-  return out;
-}
-
-function renderAlerts(d) {
-  const el = $('#posAlerts');
-  if (!el) return;
-  const list = buildAlerts(d);
-  if (!list.length) {
-    if (alertsSig) {
-      alertsSig = '';
-      el.innerHTML = '';
-    }
-    firedAt.clear();
-    $('#alertbar').hidden = true;
-    return;
-  }
-  const order = { danger: 0, warn: 1, ok: 2 };
-  list.sort((a, b) => order[a.lvl] - order[b.lvl]);
-
-  // 记录「第一次触发」的时间。轮询每 5 秒重建一次，时间戳不能跟着刷新。
-  const liveIds = new Set();
-  for (const a of list) {
-    if (!a.fired) continue;
-    liveIds.add(a.id);
-    if (!firedAt.has(a.id)) firedAt.set(a.id, Date.now());
-  }
-  for (const id of [...firedAt.keys()]) if (!liveIds.has(id)) firedAt.delete(id);
-
-  const rowsHtml = list
-    .map((a) => {
-      const mark = a.fired ? '●' : '○';
-      const state = a.fired ? `已触发 · ${elapsed(firedAt.get(a.id))}` : '待触发';
-      return `<div class="pa pa--${a.lvl} ${a.fired ? 'pa--fired' : ''}">
-        <span class="pa__mark">${mark}</span>
-        <span class="pa__k">${esc(a.k)}</span>
-        <span class="pa__x">${esc(a.x)}</span>
-        <span class="pa__d">${esc(state)}</span>
-      </div>`;
-    })
-    .join('');
-  // 时长按分钟变化，所以签名里带分钟：每 5 秒重写一次改成每分钟一次
-  if (rowsHtml !== alertsSig) {
-    alertsSig = rowsHtml;
-    el.innerHTML = rowsHtml;
-  }
-
-  const active = list.filter((a) => a.fired);
-  const bar = $('#alertbar');
-  if (active.length) {
-    // 告警条跟随最高级别上色：绿事件不该用红条 + ⚠ + 三声蜂鸣来叫。
-    const top = active[0];
-    const mark = top.lvl === 'ok' ? '✓' : top.lvl === 'warn' ? '!' : '⚠';
-    const t = firedAt.get(top.id);
-    const when = t ? `${clock(t)} 触发 · ${elapsed(t)}` : '刚刚触发';
-    const more = active.length > 1 ? `另有 ${active.length - 1} 条` : '';
-    bar.hidden = false;
-    bar.className = `alertbar alertbar--${top.lvl}`;
-    bar.innerHTML = `<span><b>${mark} ${esc(top.k)}</b>　${esc(top.x)}${
-      more ? `<em class="alertbar__more">${more}</em>` : ''
-    }</span><span class="alertbar__time">${esc(when)}</span>`;
-    document.title = `${mark} ${top.k} · ETH 结构台`;
-  } else {
-    bar.hidden = true;
-  }
-}
-
 const clock = (ts) =>
-  new Date(ts).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+  new Date(ts).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit' });
 
-function elapsed(ts) {
-  if (!ts) return '刚刚';
-  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (s < 60) return '刚刚';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} 分钟`;
-  return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
-}
-
-function checkAlerts(d) {
-  const m = positionMath(d);
-  if (!m.valid) return;
-  const fresh = [];
-  for (const a of buildAlerts(d)) {
-    if (a.fired && !firedIds.has(a.id)) {
-      firedIds.add(a.id);
-      notify(a);
-      fresh.push(a);
-    } else if (!a.fired) {
-      firedIds.delete(a.id);
-    }
-  }
-  // 一轮可能同时冒出好几条：只播最高级别的一条，其余折进“另有 N 条”
-  if (fresh.length) {
-    const order = { danger: 0, warn: 1, ok: 2 };
-    fresh.sort((a, b) => order[a.lvl] - order[b.lvl]);
-    const top = fresh[0];
-    const word = top.lvl === 'danger' ? '警告' : top.lvl === 'warn' ? '注意' : '提示';
-    announce(`${word}：${top.k}。${top.x}${fresh.length > 1 ? `（另有 ${fresh.length - 1} 条）` : ''}`);
-  }
-}
-
-let audioCtx = null;
-
-/** 浏览器要求先有用户手势才允许出声，第一次点击/按键时把音频解锁 */
-function unlockAudio() {
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  } catch {
-    /* 静默 */
-  }
-}
-['pointerdown', 'keydown'].forEach((ev) =>
-  document.addEventListener(ev, unlockAudio, { once: true, passive: true })
-);
-
-function beep(times = 2) {
-  if (!times) return; // ok 级事件不发声
-  try {
-    unlockAudio();
-    for (let i = 0; i < times; i++) {
-      const t0 = audioCtx.currentTime + i * 0.22;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.frequency.value = 880;
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(0.08, t0 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
-      osc.start(t0);
-      osc.stop(t0 + 0.18);
-    }
-  } catch {
-    /* 音频被浏览器策略挡住时静默失败 */
-  }
-}
-
-function notify(a) {
-  const mark = a.lvl === 'ok' ? '✓' : a.lvl === 'warn' ? '!' : '⚠';
-  document.title = `${mark} ${a.k} · ETH 结构台`;
-  // 危险 3 声、警告 1 声、好消息静音：红色通知要留给真正要紧的事
-  beep(a.lvl === 'danger' ? 3 : a.lvl === 'warn' ? 1 : 0);
-  // 播报统一在 checkAlerts 里按级别择优说一次，避免同一轮多条互相覆盖
-  if ('Notification' in window && Notification.permission === 'granted') {
-    try {
-      new Notification(`ETH ${mark} ${a.k}`, { body: a.x, tag: a.id || a.k, silent: a.lvl === 'ok' });
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-/* ── 价格提醒（与持仓无关） ───────────────── */
-const PA_KEY = 'ethPriceAlerts';
-// 旧版本预置过 5 个示例提醒价；精确匹配就丢弃，改由「用当前关键位」主动生成。
-const SEED_PA = [1654, 1649, 1670, 1689, 1618];
-
-function isSeedPa(list) {
-  return (
-    Array.isArray(list) &&
-    list.length === SEED_PA.length &&
-    list.every((a, i) => a && a.p === SEED_PA[i] && a.on)
-  );
-}
-
-let priceAlerts = (() => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PA_KEY) || 'null');
-    if (isSeedPa(raw)) {
-      localStorage.removeItem(PA_KEY);
-      return [];
-    }
-    if (Array.isArray(raw) && raw.length) return raw;
-  } catch {
-    /* ignore */
-  }
-  return [];
-})();
-const PA_LOG_KEY = 'ethPriceAlertLog';
-
-/** 触发的历史：只留最近 4 条，和提醒一起持久化，刷新后仍能看到 */
-let paLog = (() => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PA_LOG_KEY) || '[]');
-    return Array.isArray(raw) ? raw.slice(0, 4) : [];
-  } catch {
-    return [];
-  }
-})();
-
-function savePa() {
-  localStorage.setItem(PA_KEY, JSON.stringify(priceAlerts));
-}
-
-function savePaLog() {
-  localStorage.setItem(PA_LOG_KEY, JSON.stringify(paLog.slice(0, 4)));
-}
-
-let paHintTimer = null;
-function paHint(msg) {
-  const el = $('#paHint');
-  if (!el) return;
-  el.textContent = msg;
-  el.hidden = !msg;
-  clearTimeout(paHintTimer);
-  if (msg) {
-    paHintTimer = setTimeout(() => {
-      el.hidden = true;
-      el.textContent = '';
-    }, 5000);
-  }
-}
-
-function renderPaLog() {
-  const el = $('#paLog');
-  if (!el) return;
-  if (!paLog.length) {
-    el.hidden = true;
-    el.innerHTML = '';
-    return;
-  }
-  el.hidden = false;
-  el.innerHTML = paLog
-    .map((e) => `<span class="palog__row"><b>${clock(e.at)}</b> 触及 ${nf(e.p, 2)}</span>`)
-    .join('');
-}
-
-function renderPriceChips() {
-  const el = $('#priceChips');
-  if (!el) return;
-  if (!priceAlerts.length) {
-    el.innerHTML = '<span class="pchips__empty">还没有价格提醒 · 用「用当前关键位」一键生成</span>';
-    renderPaLog();
-    return;
-  }
-  el.innerHTML = priceAlerts
-    .map((a, i) => {
-      const fired = a.firedAt ? ' pchip--fired' : '';
-      const state = a.firedAt ? '已触发，点击重新布防' : a.on ? '已启用，点击暂停' : '已暂停，点击启用';
-      return `<span class="pchip-wrap">
-        <button type="button" class="pchip ${a.on ? 'pchip--on' : ''}${fired}" data-act="toggle" data-i="${i}" aria-pressed="${a.on}" aria-label="提醒 ${nf(
-        a.p,
-        2
-      )}，${state}"><i></i>${nf(a.p, 2)}${a.firedAt ? '<em>已触发</em>' : ''}</button>
-        <button type="button" class="pchip__x" data-act="del" data-i="${i}" aria-label="删除提醒 ${nf(
-        a.p,
-        2
-      )}" title="删除">×</button>
-      </span>`;
-    })
-    .join('');
-  renderPaLog();
-}
-
-// 事件委托：chip 的 DOM 每次重绘都会换，不能逐个挂监听
-$('#priceChips').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-act]');
-  if (!btn) return;
-  const i = Number(btn.dataset.i);
-  const item = priceAlerts[i];
-  if (!item) return;
-  if (btn.dataset.act === 'del') {
-    priceAlerts.splice(i, 1);
-    savePa();
-    renderPriceChips();
-    paHint(`已删除 ${nf(item.p, 2)}`);
-    return;
-  }
-  if (item.firedAt) {
-    delete item.firedAt;
-    paHint(`${nf(item.p, 2)} 已重新布防`);
-  } else {
-    item.on = !item.on;
-    paHint(`${nf(item.p, 2)} ${item.on ? '已启用' : '已暂停'}`);
-  }
-  savePa();
-  renderPriceChips();
-});
-
-function checkPriceAlerts(d) {
-  const px = d.price.last;
-  if (!Number.isFinite(px)) return;
-  for (const a of priceAlerts) {
-    // 已触发过的停在“已触发”，要用户点掉才重新布防：不再随价格漂移自动复位
-    if (!a.on || a.firedAt) continue;
-    if (Math.abs(px - a.p) <= a.p * 0.0004) {
-      a.firedAt = Date.now();
-      paLog = [{ p: a.p, at: a.firedAt }, ...paLog].slice(0, 4);
-      savePa();
-      savePaLog();
-      renderPriceChips();
-      notify({ lvl: 'danger', k: `价格 ${nf(a.p, 2)}`, x: `现价 ${nf(px, 2)}，已触及提醒价` });
-      announce(`警告：价格 ${nf(a.p, 2)} 已触及。现价 ${nf(px, 2)}`);
-    }
-  }
-}
-
-/* ────────────────────────── 实测置信度 ────────────────────────── */
-function renderValidation(d) {
-  const el = $('#valid');
-  const v = d.validation;
-  if (!v || !v.rule || !v.rule['1']) {
-    el.hidden = true;
-    return;
-  }
-  el.hidden = false;
-  const r1 = v.rule['1'];
-  const r2 = v.rule['2'];
-  const b1 = v.baseline['1'];
-  const cells = [
-    ['信号次数', `${r1.n}`, ''],
-    ['1R 胜率', `${nf(r1.winRate, 1)}%`, ''],
-    ['扣费后期望', `${r1.net > 0 ? '+' : ''}${nf(r1.net, 2)}R`, r1.net > 0 ? 'up' : 'down'],
-    ['2R 扣费后期望', `${r2.net > 0 ? '+' : ''}${nf(r2.net, 2)}R`, r2.net > 0 ? 'up' : 'down'],
-    ['对照：无条件做空', `${nf(b1.winRate, 1)}% / ${nf(b1.net, 2)}R`, ''],
-  ];
-  el.innerHTML = `
-    <h3 class="valid__title">这套规则的实测表现（旧版骨架）
-      <em>1H · ${esc(v.sample.from)} 至 ${esc(v.sample.to)} · ${v.sample.bars} 根 · 区间 ${v.sample.changePct}%</em>
-    </h3>
-    <div class="valid__grid">
-      ${cells.map(([k, val, c]) => `<div><span>${esc(k)}</span><b class="${c}">${val}</b></div>`).join('')}
-    </div>
-    <p class="valid__note">
-      1R 期望值标准误 ${nf(r1.se, 2)}R，规则与无条件做空基准的净期望差 ${nf(v.diff['1'], 2)}R；
-      <b>这些摘要不足以证明统计优势</b>。样本主要为下跌区间，尚无样本外与交易重叠校正证据。
-      这只是旧版做空骨架的近似验证，不覆盖本次新增的确认与风控规则。
-    </p>`;
-}
 function renderReasons(d) {
   const chipText = { bear: '偏空', bull: '偏多', mixed: '分歧', neutral: '中性' };
   $('#reasons').innerHTML = (d.reasons || [])
@@ -1518,19 +1186,23 @@ function drawSpark() {
 
 /* ────────────────────────── 细节：阶梯 ────────────────────────── */
 function renderLadder(d) {
-  const px = d.price.last;
-  const above = d.levels.filter((l) => l.price > px).sort((a, b) => b.price - a.price);
-  const below = d.levels.filter((l) => l.price <= px).sort((a, b) => b.price - a.price);
-  const row = (l) => {
-    const dist = ((l.price - px) / px) * 100;
-    return `<div class="lv ${l.side === 'res' ? 'lv--res' : 'lv--sup'} ${l.key ? 'lv--key' : ''}" title="${esc(l.sources.join(' · '))}">
-      <span class="lv__px">${nf(l.price)}</span>
-      <span class="lv__pct">${signed(dist)}%</span>
-      <span class="lv__src">${esc(l.sources.slice(0, 2).join(' · '))}</span>
-    </div>`;
-  };
-  const now = `<div class="lv lv--now"><span class="lv__px">${nf(px)}</span><span class="lv__pct">现价</span><span class="lv__src">24h ${nf(d.price.low24h)} – ${nf(d.price.high24h)}</span></div>`;
-  $('#ladder').innerHTML = above.map(row).join('') + now + below.map(row).join('');
+  const px = latestQuote?.price.last ?? d.price.last;
+  // 列与百分比均按当前报价分组，防止跨过结构价后颜色仍停在旧快照一侧。
+  const levels = d.levels.filter(level => Number.isFinite(level.price));
+  function column(selector, side, rows) {
+    const html = rows.map(l => {
+      const dist = ((l.price - px) / px) * 100;
+      const sources = esc(l.sources.join(' · '));
+      return `<div class="lv lv--${side}${l.key ? ' lv--key' : ''}">
+        <span class="lv__px">${nf(l.price)}</span>
+        <span class="lv__pct">${signed(dist)}%</span>
+        <span class="lv__src" title="${sources}">${sources}</span>
+      </div>`;
+    }).join('');
+    setHtmlIf($(selector), html || '<p class="level-empty">暂无结构位</p>');
+  }
+  column('#ladderAbove', 'res', levels.filter(l => l.price > px).sort((a,b) => a.price - b.price));
+  column('#ladderBelow', 'sup', levels.filter(l => l.price <= px).sort((a,b) => b.price - a.price));
 }
 
 /* ────────────────────────── 细节：ETF ────────────────────────── */
@@ -1590,394 +1262,14 @@ function renderStates(d) {
 }
 
 /* ────────────────────────── 细节：K 线 ────────────────────────── */
-let chartTf = '1H';
-let chartBars = null;
-
-/* 箱体是可选叠加：按钮控制，默认关闭，选择记在本机。
-   关掉时既不画箱体，也不占着说明面板的高度。 */
-const BOX_KEY = 'ethBoxOverlay';
-let boxVisible = (() => {
-  try {
-    return localStorage.getItem(BOX_KEY) === 'on';
-  } catch {
-    return false;
-  }
-})();
-
-function applyBoxVisibility() {
-  const panel = $('#boxbox');
-  if (panel) panel.hidden = !boxVisible;
-  const btn = $('#boxToggle');
-  if (btn) {
-    btn.setAttribute('aria-pressed', String(boxVisible));
-    btn.classList.toggle('box-toggle--on', boxVisible);
-  }
-  const legend = document.querySelector('.chart-legend');
-  if (legend) legend.hidden = !boxVisible;
-  if (data) {
-    renderBoxPanel(data);
-    if ($('#detail').open) drawChart();
-  }
-}
-
-function setBoxVisible(next) {
-  boxVisible = !!next;
-  try {
-    localStorage.setItem(BOX_KEY, boxVisible ? 'on' : 'off');
-  } catch {
-    /* 隐私模式下不持久化，本次会话仍然生效 */
-  }
-  applyBoxVisibility();
-}
-
-async function loadChart(tf) {
-  chartTf = tf;
-  document.querySelectorAll('.tfbtn').forEach((b) => {
-    const active = b.dataset.tf === tf;
-    b.classList.toggle('tfbtn--on', active);
-    b.setAttribute('aria-pressed', String(active));
-  });
-  if (tf === '1H' && data) {
-    chartBars = data.ohlc1h;
-    renderBoxPanel(data);
-    drawChart();
-    return;
-  }
-  try {
-    const r = await fetch(`/api/chart?tf=${encodeURIComponent(tf)}`, { cache: 'no-store' });
-    const j = await r.json();
-    if (j.ok && j.bars) {
-      chartBars = j.bars;
-      if (data) renderBoxPanel(data);
-      drawChart();
-    }
-  } catch {
-    /* 切换失败时保留上一张图 */
-  }
-}
-
-function drawChart() {
-  const cv = $('#chart');
-  if (!cv || !data) return;
-  const rect = cv.getBoundingClientRect();
-  const W = rect.width;
-  const H = rect.height;
-  if (W < 40 || H < 40) return;
-
-  const source = chartTf === '1H' ? data.ohlc1h : chartBars || data.ohlc1h;
-  const bars = (source || []).slice(-140);
-  if (bars.length < 2 || !Number.isFinite(data.price.last)) return;
-  const closes = bars.map((b) => b.c);
-  const px = data.price.last;
-  const theme = chartTheme();
-  const trend = chartTrend(theme);
-
-  const dpr = window.devicePixelRatio || 1;
-  cv.width = Math.round(W * dpr);
-  cv.height = Math.round(H * dpr);
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-
-  const padR = 72;
-  const padT = 10;
-  const padB = 18;
-  const volH = Math.min(58, Math.max(34, H * 0.17));
-  const gapV = 14;
-  const priceTop = padT;
-  const priceH = H - padT - padB - volH - gapV;
-  const priceBot = priceTop + priceH;
-  const volTop = priceBot + gapV;
-
-  // 箱体先算出来，量度目标要一起纳入纵轴范围，否则目标线画到画布外
-  const boxModel = boxVisible && window.BoxTheory ? window.BoxTheory.detect(bars) : null;
-  const focusBox = boxModel && (boxModel.active || boxModel.boxes[boxModel.boxes.length - 1] || null);
-  const targetMarks = focusBox ? [focusBox.top, focusBox.low, focusBox.upTarget, focusBox.downTarget] : [];
-  const lo = Math.min(...closes, px, ...bars.map((b) => b.l), ...targetMarks) * 0.999;
-  const hi = Math.max(...closes, px, ...bars.map((b) => b.h), ...targetMarks) * 1.001;
-  const y = (v) => padT + ((hi - v) / (hi - lo)) * priceH;
-
-  const plotW = W - padR - 10;
-  const stepX = plotW / bars.length;
-  const cw = Math.max(1.2, Math.min(stepX * 0.6, 7));
-  const xc = (i) => 4 + stepX * (i + 0.5);
-
-  const step = niceStep(hi - lo, 6);
-  ctx.font = '10px "Cascadia Mono", Consolas, monospace';
-  ctx.textBaseline = 'middle';
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
-    const yy = y(v);
-    ctx.strokeStyle = theme.grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, yy + 0.5);
-    ctx.lineTo(W - padR + 6, yy + 0.5);
-    ctx.stroke();
-    ctx.fillStyle = theme.ink3;
-    ctx.fillText(nf(v, 0), W - padR + 10, yy);
-  }
-
-  // K 线 + 成交量
-  const UP = trend.up;
-  const DOWN = trend.down;
-  const maxV = Math.max(...bars.map((b) => b.v), 1);
-  for (let i = 0; i < bars.length; i++) {
-    const b = bars[i];
-    const rising = b.c >= b.o;
-    const col = rising ? UP : DOWN;
-    const cx = xc(i);
-
-    // 影线
-    ctx.strokeStyle = col;
-    ctx.lineWidth = Math.max(1, Math.min(cw * 0.22, 1.4));
-    ctx.globalAlpha = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(cx, y(b.h));
-    ctx.lineTo(cx, y(b.l));
-    ctx.stroke();
-
-    // 实体
-    const yO = y(b.o);
-    const yC = y(b.c);
-    const topY = Math.min(yO, yC);
-    const bodyH = Math.max(1, Math.abs(yC - yO));
-    ctx.fillStyle = col;
-    ctx.fillRect(cx - cw / 2, topY, cw, bodyH);
-    ctx.globalAlpha = 1;
-
-    // 成交量
-    const vh = (b.v / maxV) * (volH - 2);
-    ctx.fillStyle = chartAlpha(col, 0.32);
-    ctx.fillRect(cx - cw / 2, volTop + (volH - 2) - vh, cw, vh);
-  }
-
-  // 价格区与成交量区的分隔
-  ctx.strokeStyle = theme.line;
-  ctx.beginPath();
-  ctx.moveTo(0, volTop - gapV / 2);
-  ctx.lineTo(W - padR, volTop - gapV / 2);
-  ctx.stroke();
-
-  for (const l of data.levels) {
-    if (l.price < lo || l.price > hi) continue;
-    const yy = y(l.price);
-    ctx.save();
-    ctx.setLineDash(l.key ? [5, 4] : [2, 5]);
-    ctx.strokeStyle = l.key ? chartAlpha(theme.wait, 0.55) : l.side === 'res' ? chartAlpha(theme.bear, 0.38) : chartAlpha(theme.bull, 0.38);
-    ctx.lineWidth = l.key ? 1.2 : 1;
-    ctx.beginPath();
-    ctx.moveTo(0, yy);
-    ctx.lineTo(W - padR, yy);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // ── 箱体理论：横盘区间 + 突破后的量度目标 ─────────────────────
-  drawBoxes(ctx, { bars, model: boxModel, box: focusBox, W, padR, y, xc, theme, px, hi, lo });
-
-  const yy = y(px);
-  ctx.save();
-  ctx.setLineDash([3, 3]);
-  ctx.strokeStyle = chartAlpha(theme.ink2, 0.45);
-  ctx.beginPath();
-  ctx.moveTo(0, yy);
-  ctx.lineTo(W - padR, yy);
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.fillStyle = theme.ink;
-  ctx.beginPath();
-  ctx.arc(xc(bars.length - 1), yy, 2.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(xc(bars.length - 1), yy, 6, 0, Math.PI * 2);
-  ctx.fillStyle = chartAlpha(theme.ink, 0.16);
-  ctx.fill();
-
-  // 右轴现价标签
-  ctx.font = '600 10px "Cascadia Mono", Consolas, monospace';
-  const tag = nf(px, 2);
-  const tw = ctx.measureText(tag).width;
-  const tagX = W - padR + 5;
-  const tagW = Math.min(tw + 12, padR - 9);
-  const tagH = 16;
-  ctx.fillStyle = theme.ink;
-  ctx.fillRect(tagX, yy - tagH / 2, tagW, tagH);
-  ctx.fillStyle = theme.onLight;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillText(tag, tagX + 6, yy + 0.5);
-  ctx.textBaseline = 'alphabetic';
-
-  const tick = Math.max(1, Math.ceil(bars.length / 7));
-  const spanH = (bars[bars.length - 1].t - bars[0].t) / 3600000;
-  const showDate = spanH > 36;
-  ctx.fillStyle = theme.ink3;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  let prevLabel = '';
-  for (let i = 0; i < bars.length; i += tick) {
-    const xx = xc(i);
-    if (xx < 40 || xx > W - padR - 40) continue;
-    const dt = new Date(bars[i].t);
-    const label = showDate
-      ? `${dt.getMonth() + 1}-${String(dt.getDate()).padStart(2, '0')}`
-      : dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-    if (label === prevLabel) continue;
-    prevLabel = label;
-    ctx.fillText(label, xx, H - 2);
-  }
-  ctx.textAlign = 'left';
-
-  const note = $('#chart-note');
-  if (note) {
-    const spanH = Math.round((bars[bars.length - 1].t - bars[0].t) / 3600000);
-    note.textContent = `近 ${spanH} 小时 · ${nf(lo, 0)}–${nf(hi, 0)}`;
-  }
-}
-
-/* ────────────────────────── 细节：箱体绘制 ──────────────────────────
-   实线矩形 = 已确认的箱体，虚线延伸 = 突破后的量度目标。
-   箱体只做几何描述；量度目标是等距投影，不是概率预测。 */
-function drawBoxes(ctx, opts) {
-  const { model, box, W, padR, y, xc, theme, px } = opts;
-  if (!boxVisible || !model || !box) return null;
-  const plotRight = W - padR;
-  const boxes = model.boxes || [];
-  const focus = box;
-
-  ctx.save();
-  // 先画历史箱体，弱化；再画最近一个，强调。这样能看出横盘—突破的节奏。
-  boxes.forEach((b, index) => {
-    const isFocus = b === focus || index === boxes.length - 1;
-    const startX = Math.max(0, xc(b.startIndex));
-    const endX = Math.min(plotRight, xc(b.endIndex));
-    const width = Math.max(2, endX - startX);
-    const topY = y(b.top);
-    const lowY = y(b.low);
-    const height = Math.max(1, lowY - topY);
-    if (lowY < 0 || topY > opts.hi && topY > 0) { /* 超出画布时仍画，交给裁剪 */ }
-
-    ctx.fillStyle = chartAlpha(theme.wait, isFocus ? 0.1 : 0.045);
-    ctx.fillRect(startX, topY, width, height);
-
-    if (isFocus) {
-      // 只有焦点箱体画通栏虚线；历史箱体只留矩形轮廓，避免整张图被横线切碎
-      ctx.strokeStyle = chartAlpha(theme.wait, 0.62);
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(startX, topY + 0.5);
-      ctx.lineTo(plotRight, topY + 0.5);
-      ctx.moveTo(startX, lowY + 0.5);
-      ctx.lineTo(plotRight, lowY + 0.5);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    ctx.strokeStyle = chartAlpha(theme.wait, isFocus ? 0.42 : 0.2);
-    ctx.lineWidth = 1;
-    ctx.setLineDash(isFocus ? [] : [2, 3]);
-    ctx.strokeRect(startX + 0.5, topY + 0.5, width, Math.max(1, height));
-    ctx.setLineDash([]);
-
-    // 突破点：小三角
-    if (b.status !== 'active' && b.breakIndex > 0) {
-      const bx = Math.min(plotRight, xc(b.breakIndex));
-      const up = b.status === 'up';
-      const by = y(up ? b.top : b.low);
-      ctx.beginPath();
-      ctx.moveTo(bx, by + (up ? -9 : 9));
-      ctx.lineTo(bx - 4, by + (up ? -3 : 3));
-      ctx.lineTo(bx + 4, by + (up ? -3 : 3));
-      ctx.closePath();
-      ctx.fillStyle = chartAlpha(up ? theme.bull : theme.bear, 0.9);
-      ctx.fill();
+const technicalButtons = document.querySelectorAll('.technical-switch button');
+for (const button of technicalButtons) {
+  button.addEventListener('click', () => {
+    for (const item of technicalButtons) {
+      item.setAttribute('aria-pressed', String(item === button));
+      document.getElementById(item.getAttribute('aria-controls')).hidden = item !== button;
     }
   });
-
-  // 焦点箱体的量度目标
-  const broke = focus.status === 'up' ? 'up' : focus.status === 'down' ? 'down' : null;
-  const target = broke === 'up' ? focus.upTarget : broke === 'down' ? focus.downTarget : null;
-  const startX = Math.max(0, xc(focus.startIndex));
-  const endX = Math.min(plotRight, xc(focus.endIndex));
-  const topY = y(focus.top);
-  const lowY = y(focus.low);
-
-  if (target != null) {
-    const targetY = y(target);
-    const tone = broke === 'up' ? theme.bull : theme.bear;
-    ctx.strokeStyle = chartAlpha(tone, 0.66);
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2, 4]);
-    ctx.beginPath();
-    ctx.moveTo(startX, targetY + 0.5);
-    ctx.lineTo(plotRight, targetY + 0.5);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 量度箭头：箱顶 → 目标（或箱底 → 目标）
-    const fromY = broke === 'up' ? topY : lowY;
-    const arrowX = Math.min(plotRight - 14, Math.max(startX + 14, endX));
-    ctx.strokeStyle = chartAlpha(tone, 0.85);
-    ctx.beginPath();
-    ctx.moveTo(arrowX, fromY);
-    ctx.lineTo(arrowX, targetY);
-    ctx.stroke();
-    const dir = broke === 'up' ? -1 : 1;
-    ctx.beginPath();
-    ctx.moveTo(arrowX, targetY);
-    ctx.lineTo(arrowX - 3.5, targetY - dir * 6);
-    ctx.lineTo(arrowX + 3.5, targetY - dir * 6);
-    ctx.closePath();
-    ctx.fillStyle = chartAlpha(tone, 0.95);
-    ctx.fill();
-  }
-
-  ctx.font = '600 9.5px "Cascadia Mono", Consolas, monospace';
-  ctx.textBaseline = 'middle';
-  /* 标签做成左侧竖排 + 引线：焦点箱体常常只有几根 K 线宽，
-     贴在箱体内部或右侧都会和现价标签、箱顶/量度线挤在一起。 */
-  const labels = [
-    { text: `箱顶 ${nf(focus.top, 2)}`, priceY: topY, color: chartAlpha(theme.wait, 0.98) },
-    { text: `箱底 ${nf(focus.low, 2)}`, priceY: lowY, color: chartAlpha(theme.wait, 0.98) },
-  ];
-  if (target != null) {
-    labels.push({ text: `量度 ${nf(target, 2)}`, priceY: y(target), color: chartAlpha(broke === 'up' ? theme.bull : theme.bear, 0.98) });
-  }
-  labels.sort((a, b) => a.priceY - b.priceY);
-
-  const maxW = Math.max(...labels.map((item) => ctx.measureText(item.text).width));
-  let labelX = startX - maxW - 14;
-  if (labelX < 2) labelX = Math.min(plotRight - maxW - 6, startX + 6);
-  let cursorY = -Infinity;
-  labels.forEach((item) => {
-    const rowY = Math.max(item.priceY, cursorY + 13);
-    cursorY = rowY;
-    // 底板：标签压在 K 线上也要能读出来
-    ctx.fillStyle = chartAlpha(theme.surface || '#1a1a1d', 0.86);
-    ctx.fillRect(labelX - 3, rowY - 7, maxW + 6, 14);
-    ctx.fillStyle = item.color;
-    ctx.textAlign = 'left';
-    ctx.fillText(item.text, labelX, rowY);
-    // 引线：标签右缘 → 箱体左边界对应价位
-    ctx.strokeStyle = chartAlpha(item.color, 0.4);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(labelX + maxW + 3, rowY);
-    ctx.lineTo(startX - 1, item.priceY);
-    ctx.stroke();
-  });
-
-  // 现价在箱内时，在右边界画一个位置刻度
-  if (Number.isFinite(px) && px >= focus.low && px <= focus.top) {
-    ctx.fillStyle = chartAlpha(theme.ink, 0.7);
-    ctx.fillRect(endX - 1, topY, 2, Math.max(1, lowY - topY));
-    ctx.fillStyle = chartAlpha(theme.ink, 0.55);
-    ctx.fillRect(endX - 4, y(px) - 1, 8, 2);
-  }
-  ctx.restore();
-  return { broke, target };
 }
 
 /* 预测图：把「箱体 + 上下两条等距量度」画成一张独立示意图。
@@ -2159,15 +1451,12 @@ function renderBoxScenarios(model, box, px) {
 /* 把箱体结论写进技术细节的文字区：状态、位置、量度目标与失效条件。 */
 function renderBoxPanel(d) {
   const el = $('#boxPanel');
-  if (!el || !boxVisible) return;
+  const model = MarketChart.boxModel();
+  $('#boxbox').hidden = !model;
+  if (!model || !d) return;
   const api = window.BoxTheory;
-  if (!api) {
-    el.innerHTML = '<p class="box-empty">箱体模块未加载。</p>';
-    return;
-  }
-  const source = chartTf === '1H' ? d.ohlc1h : chartBars || d.ohlc1h;
-  const model = api.detect((source || []).slice(-140));
-  const box = model.active || model.boxes[model.boxes.length - 1] || null;
+  const box = model.active || model.boxes.at(-1) || null;
+  $('.box-forecast').hidden = !box;
   const info = api.describe(box, d.price.last);
   const projected = box ? api.project(box, d.price.last) : null;
 
@@ -2203,149 +1492,6 @@ function niceStep(range, target) {
 }
 
 /* ────────────────────────── 启动 ────────────────────────── */
-syncPosInputs();
-renderPriceChips();
-
-$('#paForm').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const v = Number($('#paPrice').value);
-  if (!Number.isFinite(v) || v <= 0) return;
-  if (!priceAlerts.some((a) => Math.abs(a.p - v) < 0.01)) priceAlerts.push({ p: v, on: true });
-  $('#paPrice').value = '';
-  savePa();
-  renderPriceChips();
-});
-
-['pSide', 'pEntry', 'pStop', 'pQty'].forEach((id) => {
-  const el = $('#' + id);
-  const onChange = () => {
-    const v = readPosInputs();
-    renderPosValidation(v);
-    // 手动改过仓位就不再声称“方案漂移”：那已经不是采用的那份
-    saveAdopted(null);
-    $('#drift').hidden = true;
-    // 手改之后旧快照不能再用，否则撤销会把用户刚输的数覆盖掉
-    flatUndo = null;
-    $('#posUndo').hidden = true;
-    if (data) {
-      renderPosition(data);
-      renderAlerts(data); // 只刷新展示，不在这里触发通知（避免输入过程中误报）
-    }
-  };
-  el.addEventListener('input', onChange);
-  el.addEventListener('change', onChange);
-});
-
-$('#pNotify').addEventListener('click', async () => {
-  const btn = $('#pNotify');
-  if (!('Notification' in window)) {
-    btn.textContent = '不支持通知';
-    return;
-  }
-  if (Notification.permission === 'granted') {
-    btn.textContent = '提醒已开启';
-    btn.classList.add('btn--on');
-    beep(1);
-    return;
-  }
-  const p = await Notification.requestPermission();
-  if (p === 'granted') {
-    btn.textContent = '提醒已开启';
-    btn.classList.add('btn--on');
-    beep(1);
-    new Notification('提醒已开启', { body: '触及止损、接近止损、回到关键位时会通知你。' });
-  } else {
-    btn.textContent = '通知被拒绝';
-  }
-});
-
-let flatUndo = null;
-let flatTimer = null;
-
-$('#pFlat').addEventListener('click', () => {
-  if (!flatUndo) flatUndo = { ...pos };
-  pos.qty = 0;
-  $('#pQty').value = '0';
-  localStorage.setItem(POS_KEY, JSON.stringify(pos));
-  firedIds.clear();
-  firedAt.clear();
-  $('#alertbar').hidden = true;
-  $('#posUndo').hidden = false;
-  clearTimeout(flatTimer);
-  flatTimer = setTimeout(() => {
-    $('#posUndo').hidden = true;
-    flatUndo = null;
-  }, 10000);
-  if (data) {
-    renderPosition(data);
-    renderAlerts(data);
-    document.title = `${nf(data.price.last)} · ETH 结构台`;
-  }
-});
-
-$('#posUndoBtn').addEventListener('click', () => {
-  if (!flatUndo) return;
-  pos = { ...flatUndo };
-  syncPosInputs();
-  localStorage.setItem(POS_KEY, JSON.stringify(pos));
-  if (data) {
-    renderPosition(data);
-    renderAlerts(data);
-  }
-  $('#posUndo').hidden = true;
-  flatUndo = null;
-  clearTimeout(flatTimer);
-});
-
-$('#paAuto').addEventListener('click', () => {
-  if (!data) return;
-  const px = data.price.last;
-  const m15 = data.stats.m15 && data.stats.m15.bb;
-  const cands = [
-    m15 && m15.upper,
-    m15 && m15.lower,
-    data.nearest && data.nearest.res && data.nearest.res.price,
-    data.nearest && data.nearest.sup && data.nearest.sup.price,
-    data.price.high24h,
-    data.price.low24h,
-  ].filter((v) => Number.isFinite(v) && Math.abs(v / px - 1) <= 0.03);
-  const uniq = [];
-  for (const v of cands) {
-    const p = Math.round(v * 100) / 100;
-    if (!uniq.some((u) => Math.abs(u - p) / p < 0.0015)) uniq.push(p);
-  }
-  if (!uniq.length) {
-    paHint('附近没有可用关键位');
-    return;
-  }
-  // 追加而不是覆盖：以前一点就把用户自己设的提醒全冲掉了
-  const fresh = uniq.filter((p) => !priceAlerts.some((a) => Math.abs(a.p - p) / p < 0.0015));
-  if (!fresh.length) {
-    paHint('没有新的关键位（现有提醒已覆盖）');
-    return;
-  }
-  const room = Math.max(0, 8 - priceAlerts.length);
-  const added = fresh.slice(0, room).map((p) => ({ p, on: true }));
-  if (!added.length) {
-    paHint(`已有 ${priceAlerts.length} 条提醒，先删几条再加`);
-    return;
-  }
-  priceAlerts = priceAlerts.concat(added);
-  savePa();
-  renderPriceChips();
-  const dropped = fresh.length - added.length;
-  paHint(`已添加 ${added.length} 个关键位${dropped ? `（超出 8 条上限，忽略 ${dropped} 个）` : ''}`);
-});
-
-if ('Notification' in window && Notification.permission === 'granted') {
-  $('#pNotify').textContent = '提醒已开启';
-  $('#pNotify').classList.add('btn--on');
-}
-
-document.querySelectorAll('.tfbtn').forEach((btn) => {
-  btn.addEventListener('click', () => loadChart(btn.dataset.tf));
-});
-
 /* 涨跌配色：A 股习惯红涨绿跌，国际习惯绿涨红跌 —— 让人自己选，并记住 */
 const UPDOWN_KEY = 'ethUpDown';
 let updownPref = localStorage.getItem(UPDOWN_KEY) === 'red' ? 'red' : 'green';
@@ -2374,24 +1520,7 @@ $('#refresh').addEventListener('change', (e) => {
 
 $('#staleRetry').addEventListener('click', () => { poll(); pollQuote(); });
 
-const detail = $('#detail');
-detail.addEventListener('toggle', () => {
-  if (detail.open && data) {
-    renderLadder(data);
-    renderEtf(data);
-    renderTf(data);
-    renderStates(data);
-    renderBoxPanel(data);
-    requestAnimationFrame(drawChart);
-  }
-});
-
-/* 箱体叠加开关：默认关闭，打开后同时显示图上的箱体、量度目标和下方说明。 */
-$('#boxToggle').addEventListener('click', () => {
-  setBoxVisible(!boxVisible);
-  announce(boxVisible ? '已显示箱体与量度目标' : '已隐藏箱体');
-});
-applyBoxVisibility();
+$('#marketChart').addEventListener('boxeschange', () => renderBoxPanel(data));
 
 $('#eq').addEventListener('input', () => data && renderPlans(data));
 $('#risk').addEventListener('input', () => data && renderPlans(data));
@@ -2420,11 +1549,9 @@ $('#planNotify').addEventListener('click', async () => {
 });
 
 $('#chartDetail').addEventListener('toggle', () => {
-  if ($('#chartDetail').open && data) {
-    drawMini();
-    MarketChart.render(data);
-    MarketChart.planRange(currentSelectedPlan, deskPlanState.locked ? deskPlanState.snapshot : null);
-  }
+  if (!data) return;
+  drawMini();
+  if ($('#chartDetail').open) renderBoxPanel(data);
 });
 
 /* 头部会随视口换行变高；sticky 元素要踩在它下面，不能写死像素 */
@@ -2442,10 +1569,7 @@ window.addEventListener('resize', () => {
     syncTapeHeight();
     drawSpark();
     drawMini();
-    if (detail.open) {
-      drawChart();
-      if (boxVisible) renderBoxPanel(data);
-    }
+    if (data) renderBoxPanel(data);
   }, 140);
 });
 
@@ -2495,8 +1619,8 @@ function hideSkeleton() {
 
 PlanReview.init({ getData: () => data, recalculate: () => data && renderPlans(data) });
 showSkeleton();
-renderPosValidation();
 applyUpdown();
+renderBrief(null, false, null);
 poll();
 pollQuote();
 startPolling(pollMs);

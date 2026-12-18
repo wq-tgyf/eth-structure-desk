@@ -185,7 +185,7 @@
 
   function fmt(v) {
     if (!isNum(v)) return '—';
-    return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return v.toLocaleString('en-US', { minimumFractionDigits: v < 10 ? 4 : 2, maximumFractionDigits: v < 10 ? 4 : 2 });
   }
 
   /** 把箱体状态翻成人话，供页面直接渲染。 */

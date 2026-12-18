@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#131315" />
+  <meta name="color-scheme" content="dark" />
+  <script>
+    /* 在首帧前确定主题，避免深色闪白；未手动选择时跟随系统。 */
+    try {
+      var ethThemeMode = localStorage.getItem('ethThemeMode') || 'auto';
+      var ethSystemLight = matchMedia('(prefers-color-scheme: light)').matches;
+      var ethTheme = ethThemeMode === 'light' || ethThemeMode === 'dark'
+        ? ethThemeMode : (ethSystemLight ? 'light' : 'dark');
+      document.documentElement.dataset.theme = ethTheme;
+      document.querySelector('meta[name="color-scheme"]').setAttribute('content', ethTheme);
+      document.querySelector('meta[name="theme-color"]').setAttribute('content', ethTheme === 'light' ? '#f5f5f7' : '#131315');
+    } catch (error) { document.documentElement.dataset.theme = 'dark'; }
+  </script>
+  <title>交易首页 · 多币种结构台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c1c1f'/%3E%3Cpath d='M16 6l7.5 10L16 26l-7.5-10z' fill='%23e8b86d'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/workspace.css" />
+<link rel="stylesheet" href="/desk.css"></head>
+<body class="opportunities">
+<div class="desk">
+<header class="mast"><h1>交易首页</h1><nav aria-label="单币分析">
+<a href="/?symbol=ETH">ETH</a><a href="/?symbol=BTC">BTC</a><a href="/?symbol=SOL">SOL</a><a href="/?symbol=XRP">XRP</a>
+</nav><small id="sync">正在同步行情</small></header>
+<div id="tickers"></div>
+<div class="lead"><h2 id="headline">正在筛选预案</h2><span id="coverage"></span><button id="follow" hidden>跟随首位</button></div>
+<div id="change" role="status" hidden></div>
+<div id="focusGrid" hidden>
+<details open class="sheet-chart" id="chartDetail">
+<summary><strong id="chartName"></strong> · 1H</summary>
+<div class="modes">
+  <button data-view="risk">盈亏区</button><button data-view="structure">支撑与通道</button><button data-view="projection">推演路径</button>
+  <div class="study-switch" role="group" aria-label="价格分析图层">
+    <button type="button" data-layer="horizontal" aria-pressed="false" title="已收盘摆动高低点聚合，水平支撑与压力参考">水平位</button>
+    <button type="button" data-layer="fib" aria-pressed="false" title="最近已确认波段的斐波那契回撤位">斐波</button>
+  </div>
+  <button data-layer="fitRails" title="让上下轨完整显示">通道全景</button><button id="chartFit">还原</button>
+</div>
+<div id="chartValues"></div><div id="marketChart"></div><div class="chart-key" id="chartKey"></div>
+<div class="footline"><span id="marketChartStatus"></span><span>含未收盘 K 线</span></div><span id="studyValues" hidden></span>
+</details>
+<article id="outlook"></article>
+</div>
+<section class="rankbox"><div class="ranktitle"><h2>机会排行</h2><small>每币保留一个候选 · 点击行查看</small></div>
+<div id="ranks"></div></section>
+<details class="method"><summary>评分规则与风险说明</summary>
+<p>先按通过门槛、仍可等待、已错过排序，同组按总分、首目标净盈亏比、币种排序。对每个币的所有有效预案执行一次，再对各币首位执行一次。过期、已越止损、无有效数据的预案不参与。</p>
+<p>机会质量满分 100。周期同向 30，收盘结构确认 25，结构目标 15，首目标净盈亏比每 1 倍计 15 分，向下取整，最多 30 分。入场时机单独显示五项确认进度。预案按入场中点估算，单边手续费 0.05%，滑点 0.02%，资金费按零估算。</p>
+<p>历史模拟胜率仅统计本浏览器首页观察到的合格信号，按币种和预案分别累计。同一方案每 24 小时最多采样一次，不重叠。冻结止损与首目标，下一整点开盘模拟入场。24 根完整小时线内先触止损或首目标即结束，同根两者都触及按止损处理，否则持满 24 小时按收盘价结算。缺根或开盘已越界的样本排除。扣费后盈利次数除以已结算次数，样本为零显示暂无。未计真实成交与资金费。</p>
+<p>优先复核须同时满足五项确认、结构目标、首目标净盈亏比至少 2∶1，且尚未错过。评分未经回测，不代表胜率。仅供研究，未核验账户风险，不自动下单。变化提醒只在本页打开时显示。</p></details>
+</div>
+<script src="/vendor/lightweight-charts-5.3.0.js"></script>
+<script src="/risk.js"></script><script src="/box-theory.js"></script>
+<script>const deskMarket = {};</script>
+<script src="/price-studies.js"></script><script src="/market-chart.js"></script><script src="/desk.js"></script></body></html>

@@ -1,5 +1,17 @@
 'use strict';
 
+// Node reads proxy settings at startup. Keep direct startup on older runtimes.
+if (require.main === module && process.env.HTTPS_PROXY &&
+    process.allowedNodeEnvironmentFlags.has('--use-env-proxy') &&
+    !process.execArgv.includes('--use-env-proxy') && process.env.NODE_USE_ENV_PROXY == null) {
+  const child = require('node:child_process').spawn(process.execPath,
+    ['--use-env-proxy', __filename, ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
+  process.on('SIGTERM', () => child.kill());
+  process.on('SIGINT', () => child.kill());
+  child.once('exit', code => process.exit(code ?? 1));
+  return;
+}
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -82,14 +94,18 @@ async function okx(url, ttl, options) {
   return r.data;
 }
 
+// Each desk owns its background snapshots. The HTTP cache above is keyed by full URL.
+function createMarket(asset) {
+const instrument = asset + '-USDT';
+const digits = asset === 'XRP' ? 4 : 2;
 const api = {
-  spot: () => okx('/market/ticker?instId=ETH-USDT', 900, { timeout: 4500, attempts: 1 }),
-  candles: (bar, limit) => okx(`/market/candles?instId=ETH-USDT&bar=${bar}&limit=${limit}`, 15000),
-  funding: () => okx('/public/funding-rate?instId=ETH-USDT-SWAP', 20000),
-  oi: () => okx('/public/open-interest?instType=SWAP&instId=ETH-USDT-SWAP', 20000),
-  lsr: () => okx('/rubik/stat/contracts/long-short-account-ratio?ccy=ETH&period=1H', 60000),
+  spot: () => okx(`/market/ticker?instId=${asset}-USDT`, 900, { timeout: 4500, attempts: 1 }),
+  candles: (bar, limit) => okx(`/market/candles?instId=${asset}-USDT&bar=${bar}&limit=${limit}`, 15000),
+  funding: () => okx(`/public/funding-rate?instId=${asset}-USDT-SWAP`, 20000),
+  oi: () => okx(`/public/open-interest?instType=SWAP&instId=${asset}-USDT-SWAP`, 20000),
+  lsr: () => okx(`/rubik/stat/contracts/long-short-account-ratio?ccy=${asset}&period=1H`, 60000),
   oiHist: async () => {
-    const r = await get(`${OKX}/rubik/stat/contracts/open-interest-volume?ccy=ETH&period=1H`, 60000);
+    const r = await get(`${OKX}/rubik/stat/contracts/open-interest-volume?ccy=${asset}&period=1H`, 60000);
     if (!r || r.code !== '0' || !Array.isArray(r.data)) throw new Error('OI history unavailable');
     return r.data.map((x) => ({ t: +x[0], oi: +x[1], vol: +x[2] })).sort((a, b) => a.t - b.t);
   },
@@ -117,13 +133,13 @@ const contextFeed = createBackgroundFeed({
   'coingecko:global': { load: api.global, ttl: 45000 },
   'coingecko:btc': { load: api.btc, ttl: 30000 },
   'alternative.me:fng': { load: api.fng, ttl: 60000 },
-  'farside:eth': { load: api.farside, ttl: 25 * 60000 },
+  ...(asset === 'ETH' ? { 'farside:eth': { load: api.farside, ttl: 25 * 60000 } } : {}),
 });
 
 function tickerPrice(s) {
   const last = +s.last, open = +s.open24h;
-  return { last: round(last, 2), changePct: open > 0 ? round((last / open - 1) * 100, 2) : null,
-    open24h: round(open, 2), high24h: round(+s.high24h, 2), low24h: round(+s.low24h, 2), volUsd24h: round(+s.volCcy24h / 1e6, 1) };
+  return { last: round(last, digits), changePct: open > 0 ? round((last / open - 1) * 100, 2) : null,
+    open24h: round(open, digits), high24h: round(+s.high24h, digits), low24h: round(+s.low24h, digits), volUsd24h: round(+s.volCcy24h / 1e6, 1) };
 }
 async function buildQuote() {
   const started = Date.now(), errors = [];
@@ -131,7 +147,7 @@ async function buildQuote() {
   const s = rows && rows[0];
   if (!s || !Number.isFinite(+s.last) || !(+s.last > 0)) return { ok: false, errors: [...errors, '报价不可用'], ts: Date.now() };
   const quoteAt = Number(s.ts) || null, now = Date.now();
-  return { ok: true, ts: now, source: { exchange: 'OKX', instrument: 'ETH-USDT', quoteAt, fetchedAt: now },
+  return { ok: true, ts: now, source: { exchange: 'OKX', instrument: instrument, quoteAt, fetchedAt: now },
     fresh: quoteAt !== null && now - quoteAt <= 30000 && now - quoteAt >= -5000,
     serverMs: now - started, price: tickerPrice(s) };
 }
@@ -208,7 +224,7 @@ function buildLevels(d1, h4, h1, px) {
       const price = cl.items.reduce((s, i) => s + i.price * i.w, 0) / wsum;
       const sources = [...new Set(cl.items.map((i) => i.src))];
       return {
-        price: round(price, 2),
+        price: round(price, digits),
         weight: round(wsum, 1),
         sources,
         side: price >= px ? 'res' : 'sup',
@@ -301,7 +317,7 @@ function buildPlans(lvSet, px, b1 = []) {
       if (d <= 0) continue;
       // 相邻目标至少间隔 1%，避免 1,654 / 1,649 这种看起来重复的堆叠
       if (last != null && Math.abs(c.price - last) / last < 0.01) continue;
-      out.push(round(c.price, 2));
+      out.push(round(c.price, digits));
       last = c.price;
       if (out.length >= max) break;
     }
@@ -309,17 +325,17 @@ function buildPlans(lvSet, px, b1 = []) {
   };
 
   if (keyUp) {
-    const lo = round(keyUp.price * 0.997, 2);
-    const hi = round(keyUp.price * 1.007, 2);
+    const lo = round(keyUp.price * 0.997, digits);
+    const hi = round(keyUp.price * 1.007, digits);
     const mid = (lo + hi) / 2;
-    const stop = round(keyUp.price * 1.016, 2);
+    const stop = round(keyUp.price * 1.016, digits);
     const risk = stop - mid;
     let tg = pickTargets(dn, mid, -1);
     const targetBasis = tg.length ? 'structure' : 'projection';
-    if (!tg.length) tg = [round(mid - risk * 1.5, 2)];
+    if (!tg.length) tg = [round(mid - risk * 1.5, digits)];
     // 最近 6 根 1H 有没有测过这道阻力
     const win = b1.slice(-6);
-    const recentHigh = win.length ? round(Math.max(...win.map((b) => b.h)), 2) : null;
+    const recentHigh = win.length ? round(Math.max(...win.map((b) => b.h)), digits) : null;
     const tested = recentHigh != null && recentHigh >= lo * 0.999;
     plans.push({
       id: 'A',
@@ -341,12 +357,12 @@ function buildPlans(lvSet, px, b1 = []) {
   }
 
   if (keyDn) {
-    const entry = round(keyDn.price * 0.993, 2);
-    const stop = round(keyDn.price * 1.012, 2);
+    const entry = round(keyDn.price * 0.993, digits);
+    const stop = round(keyDn.price * 1.012, digits);
     const risk = stop - entry;
     let tg = pickTargets(dn.filter((l) => l.price < keyDn.price), entry, -1);
     const targetBasis = tg.length ? 'structure' : 'projection';
-    if (!tg.length) tg = [round(entry - risk * 1.5, 2)];
+    if (!tg.length) tg = [round(entry - risk * 1.5, digits)];
     plans.push({
       id: 'B',
       side: 'short',
@@ -365,12 +381,12 @@ function buildPlans(lvSet, px, b1 = []) {
   }
 
   if (keyUp) {
-    const entry = round(keyUp.price * 1.006, 2);
-    const stop = round(keyUp.price * 0.988, 2);
+    const entry = round(keyUp.price * 1.006, digits);
+    const stop = round(keyUp.price * 0.988, digits);
     const risk = entry - stop;
     let tg = pickTargets(up.filter((l) => l.price > keyUp.price), entry, 1);
     const targetBasis = tg.length ? 'structure' : 'projection';
-    if (!tg.length) tg = [round(entry + risk * 1.5, 2)];
+    if (!tg.length) tg = [round(entry + risk * 1.5, digits)];
     plans.push({
       id: 'C',
       side: 'long',
@@ -462,7 +478,7 @@ async function buildSnapshot() {
       rsi: round(ta.rsi(closes, 14), 2),
       macd: (() => {
         const m = ta.macd(closes);
-        return m ? { macd: round(m.macd, 2), signal: round(m.signal, 2), hist: round(m.hist, 2) } : null;
+        return m ? { macd: round(m.macd, digits), signal: round(m.signal, digits), hist: round(m.hist, digits) } : null;
       })(),
       adx: (() => {
         const a = ta.adx(bars, 14);
@@ -470,14 +486,14 @@ async function buildSnapshot() {
       })(),
       atr: (() => {
         const a = ta.adx(bars, 14);
-        return a ? round(a.atr, 2) : null;
+        return a ? round(a.atr, digits) : null;
       })(),
-      ma20: round(ta.sma(closes, 20), 2),
-      ma42: round(ta.sma(closes, 42), 2),
-      ma48: round(ta.sma(closes, 48), 2),
+      ma20: round(ta.sma(closes, 20), digits),
+      ma42: round(ta.sma(closes, 42), digits),
+      ma48: round(ta.sma(closes, 48), digits),
       bb: (() => {
         const bb = ta.bollinger(closes, 20, 2);
-        return bb ? { upper: round(bb.upper, 2), mid: round(bb.mid, 2), lower: round(bb.lower, 2), width: round(bb.width * 100, 2) } : null;
+        return bb ? { upper: round(bb.upper, digits), mid: round(bb.mid, digits), lower: round(bb.lower, digits), width: round(bb.width * 100, 2) } : null;
       })(),
       bars: bars.length,
     };
@@ -488,13 +504,13 @@ async function buildSnapshot() {
   const h1Stats = tf(b1, '1H');
 
   const daily = {
-    ma7: round(ta.sma(bD.map((b) => b.c), 7), 2),
-    ma30: round(ta.sma(bD.map((b) => b.c), 30), 2),
-    ma120: round(ta.sma(bD.map((b) => b.c), 120), 2),
-    ma200: round(ta.sma(bD.map((b) => b.c), 200), 2),
-    vwap10: round(ta.vwap(bD, 10), 2),
-    vwap20: round(ta.vwap(bD, 20), 2),
-    vwap60: round(ta.vwap(bD, 60), 2),
+    ma7: round(ta.sma(bD.map((b) => b.c), 7), digits),
+    ma30: round(ta.sma(bD.map((b) => b.c), 30), digits),
+    ma120: round(ta.sma(bD.map((b) => b.c), 120), digits),
+    ma200: round(ta.sma(bD.map((b) => b.c), 200), digits),
+    vwap10: round(ta.vwap(bD, 10), digits),
+    vwap20: round(ta.vwap(bD, 20), digits),
+    vwap60: round(ta.vwap(bD, 60), digits),
   };
 
   const lvSet = buildLevels(cD, c4, c1, px);
@@ -511,7 +527,7 @@ async function buildSnapshot() {
 
   const volAvg20 = b1.length >= 20 ? b1.slice(-20).reduce((a, b) => a + b.v, 0) / 20 : null;
   const volLast = b1.length ? b1[b1.length - 1].v : null;
-  const etf = etfSummary(ethHtml);
+  const etf = ethHtml ? etfSummary(ethHtml) : null;
 
   // 持仓量历史 → 判断新钱进场还是平仓离场
   const oiRows = Array.isArray(oiHistory) ? oiHistory : [];
@@ -579,10 +595,11 @@ async function buildSnapshot() {
     },
   ];
 
+  if (asset !== 'ETH') states.splice(states.findIndex(item => item.name === '资金流'), 1);
   const volPct = round((((+s.volCcy24h || 0) / 1e6) * 1), 1);
 
   const plans = buildPlans(lvSet, px, c1);
-  const review = reviewEngine.buildReview({ now, px, quoteTs: Number(s.ts), bars: barSet, plans });
+  const review = reviewEngine.buildReview({ instrument, now, px, quoteTs: Number(s.ts), bars: barSet, plans });
   for (const plan of plans) {
     plan.confirmation = review.plans[plan.id];
     plan.validUntil = review.plans[plan.id].validUntil;
@@ -610,16 +627,16 @@ async function buildSnapshot() {
   return {
     ok: true,
     ts: now,
-    source: { exchange: 'OKX', instrument: 'ETH-USDT', quoteAt: Number(s.ts) || null, fetchedAt: now },
+    source: { exchange: 'OKX', instrument: instrument, quoteAt: Number(s.ts) || null, fetchedAt: now },
     review,
     context: { feeds: context.feeds },
     errors,
     price: {
-      last: round(px, 2),
+      last: round(px, digits),
       changePct: round(((px - +s.open24h) / +s.open24h) * 100, 2),
-      open24h: round(+s.open24h, 2),
-      high24h: round(+s.high24h, 2),
-      low24h: round(+s.low24h, 2),
+      open24h: round(+s.open24h, digits),
+      high24h: round(+s.high24h, digits),
+      low24h: round(+s.low24h, digits),
       volUsd24h: round(+s.volCcy24h / 1e6, 1),
     },
     derivatives: {
@@ -628,7 +645,7 @@ async function buildSnapshot() {
       fundingAnnual: fundingRate != null ? round(fundingRate * 3 * 365 * 100, 2) : null,
       nextFundingTime: f ? +f.nextFundingTime : null,
       oiUsd: o ? round(+o.oiUsd / 1e9, 2) : null,
-      oiEth: o ? round(+o.oiCcy / 1e3, 1) : null,
+      oiEth: asset === 'ETH' && o ? round(+o.oiCcy / 1e3, 1) : null,
       lsr: lsrLast,
       oi1hPct: oi1Pct,
       oi24hPct: oi24Pct,
@@ -639,7 +656,7 @@ async function buildSnapshot() {
     market: {
       btc: btcPx ? round(btcPx.usd, 0) : null,
       btcChg: btcPx ? round(btcPx.usd_24h_change, 2) : null,
-      ethBtc: btcPx ? round(px / btcPx.usd, 5) : null,
+      ethBtc: asset === 'ETH' && btcPx ? round(px / btcPx.usd, 5) : null,
       btcDom: g ? round(g.market_cap_percentage.btc, 2) : null,
       ethDom: g ? round(g.market_cap_percentage.eth, 2) : null,
       ethMcap: g ? round((g.total_market_cap.usd * g.market_cap_percentage.eth) / 100 / 1e9, 1) : null,
@@ -652,15 +669,21 @@ async function buildSnapshot() {
     plans,
     decision,
     reasons,
-    validation: readValidation(),
-    sparkline: b1.slice(-48).map((b) => round(b.c, 2)),
+    validation: asset === 'ETH' ? readValidation() : null,
+    sparkline: b1.slice(-48).map((b) => round(b.c, digits)),
     nearest: { res: nearestRes, sup: nearestSup, keyRes, keySup },
     scenarios,
     states,
-    chart: b1.slice(-160).map((b) => ({ t: b.t, c: round(b.c, 2), v: b.v })),
+    chart: b1.slice(-160).map((b) => ({ t: b.t, c: round(b.c, digits), v: b.v })),
     ohlc1h: b1.slice(-160),
   };
 }
+
+return { instrument, buildSnapshot, buildQuote, buildPlans, leverageState, api, toBars };
+}
+
+const markets = new Map(['ETH','BTC','SOL','XRP'].map(asset => [asset, createMarket(asset)]));
+const { buildSnapshot, buildQuote, buildPlans, leverageState } = markets.get('ETH');
 
 /* ------------------------------------------------------------------ *
  * HTTP
@@ -729,21 +752,23 @@ async function handleRequest(req, res) {
   }
 
   try {
+    const market = markets.get((url.searchParams.get('symbol') || 'ETH').toUpperCase());
+    if (!market && url.pathname.startsWith('/api/')) return sendRequestError(res, 400, 'unsupported symbol');
     if (url.pathname === '/api/quote') {
-      const quote = await buildQuote();
+      const quote = await market.buildQuote();
       sendJson(res, quote.ok ? 200 : 502, quote);
       return;
     }
     if (url.pathname === '/api/snapshot') {
-      const snap = await buildSnapshot();
+      const snap = await market.buildSnapshot();
       sendJson(res, snap.ok ? 200 : 502, snap);
       return;
     }
     if (url.pathname === '/api/chart') {
       const tf = url.searchParams.get('tf') || '1H';
       const cfg = { '15m': ['15m', 300], '1H': ['1H', 300], '4H': ['4H', 300] }[tf] || ['1H', 300];
-      const rows = await api.candles(cfg[0], cfg[1]);
-      sendJson(res, 200, { ok: true, tf, bars: toBars(rows).slice(-160) });
+      const rows = await market.api.candles(cfg[0], cfg[1]);
+      sendJson(res, 200, { ok: true, tf, instrument: market.instrument, bars: market.toBars(rows).slice(-160) });
       return;
     }
     if (url.pathname === '/api/health') {
