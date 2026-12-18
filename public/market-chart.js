@@ -5,6 +5,7 @@ window.MarketChart = (() => {
   let chart, series, priceLine, snapshot, quote, timeframe = '1H', lastData = '', controller, loading = false;
   let lastFetched = 0, bars = [], levels = [], planLines = [], levelSignature = '', planSignature = '', themeSignature = '';
   let selectedPlan = null, lockedPlan = null;
+  let switchPending = false, switchTimer = 0;
 
   const FALLBACK_THEME = Object.freeze({
     surface: '#1a1a1d',
@@ -15,6 +16,7 @@ window.MarketChart = (() => {
     grid: 'rgba(255,255,255,0.06)',
     bull: '#5fc39b',
     bear: '#e8837b',
+    accent: '#e8b86d',
     accentInk: '#241a0c',
     mono: '"Cascadia Mono", ui-monospace, Consolas, monospace',
   });
@@ -35,6 +37,7 @@ window.MarketChart = (() => {
       grid: read('--chart-grid', FALLBACK_THEME.grid),
       bull: read('--bull', FALLBACK_THEME.bull),
       bear: read('--bear', FALLBACK_THEME.bear),
+      accent: read('--accent', FALLBACK_THEME.accent),
       accentInk: read('--accent-ink', FALLBACK_THEME.accentInk),
       mono: read('--mono', FALLBACK_THEME.mono),
     };
@@ -102,9 +105,42 @@ window.MarketChart = (() => {
       });
     }
     levels.forEach(item => item.line.applyOptions({ color: levelColor(theme, item.side) }));
+    if (planLines.length) {
+      /* 主题切换后预案线颜色随 --accent / --ink-3 更新；只重建价位线，不重建图表 */
+      planSignature = '';
+      paintPlanRange();
+    }
   }
   const fmt = n => Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
   const time = t => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+
+  /* 报价 / 预案区间不放在原生价格轴上：Lightweight Charts 的 priceLine 轴标签
+     不会避让刻度与彼此，价位接近时会叠成一团。改为图表下方的图例，轴只留价格刻度。 */
+  function rangeText(plan) {
+    if (!plan) return '';
+    const low = Number(plan.entryLow), high = Number(plan.entryHigh);
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return '';
+    return low === high ? fmt(low) : `${fmt(Math.min(low, high))} – ${fmt(Math.max(low, high))}`;
+  }
+  function paintLegend() {
+    const el = $('#chartKey');
+    if (!el) return;
+    const parts = [];
+    if (quote && quote.price && Number.isFinite(Number(quote.price.last))) {
+      parts.push(`<span class="ck-item ck-quote"><i aria-hidden="true"></i>报价 <b>${fmt(Number(quote.price.last))}</b></span>`);
+    }
+    if (lockedPlan) {
+      const text = rangeText(lockedPlan);
+      if (text) parts.push(`<span class="ck-item ck-locked"><i aria-hidden="true"></i>锁定区间 <b>${text}</b></span>`);
+    }
+    if (selectedPlan) {
+      const text = rangeText(selectedPlan);
+      if (text) parts.push(`<span class="ck-item ck-plan"><i aria-hidden="true"></i>${lockedPlan ? '当前' : ''}预案区间 <b>${text}</b></span>`);
+    }
+    const html = parts.join('');
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
   function resetView() {
     if (!chart || !bars.length) return;
     const count = matchMedia('(max-width: 760px)').matches ? 48 : 90;
@@ -150,8 +186,35 @@ window.MarketChart = (() => {
   }
   function quoteLine(q) {
     quote = q;
+    paintLegend();
     if (!chart || !q || !q.price) return;
-    priceLine.applyOptions({ price: q.price.last, lineVisible: true, axisLabelVisible: true });
+    priceLine.applyOptions({ price: q.price.last, lineVisible: true, axisLabelVisible: false });
+    paintLegend();
+  }
+  /* 周期切换淡出：只在用户切换周期时标记；异步 bars 落地或失败/取消/超时后清除，绝不长期半透明。 */
+  function reducedMotion() {
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+  function setSwitching(on) {
+    const dock = $('#chartDetail');
+    if (dock && dock.classList) dock.classList.toggle('is-switching', !!on);
+  }
+  function beginSwitch() {
+    if (reducedMotion()) { switchPending = false; setSwitching(false); return; }
+    switchPending = true;
+    setSwitching(true);
+    if (switchTimer) clearTimeout(switchTimer);
+    switchTimer = setTimeout(() => { switchPending = false; switchTimer = 0; setSwitching(false); }, 3000);
+  }
+  function endSwitch(delay = 180) {
+    if (!switchPending) return;
+    if (switchTimer) clearTimeout(switchTimer);
+    switchTimer = setTimeout(() => { switchPending = false; switchTimer = 0; setSwitching(false); }, delay);
+  }
+  function cancelSwitch() {
+    switchPending = false;
+    if (switchTimer) { clearTimeout(switchTimer); switchTimer = 0; }
+    setSwitching(false);
   }
   async function load(tf) {
     if (controller) controller.abort();
@@ -165,8 +228,10 @@ window.MarketChart = (() => {
       const reset = lastData.slice(0, timeframe.length) !== timeframe;
       setBars(data.bars, reset); lastFetched = Date.now();
       $('#marketChartStatus').textContent = `${tf} 视图 · ${time(lastFetched)} 检查`;
+      if (tf === timeframe) endSwitch();
     } catch (error) {
       if (error.name !== 'AbortError' && tf === timeframe) $('#marketChartStatus').textContent = `${tf} 加载失败，保留上次图表；请重选周期重试`;
+      if (tf === timeframe) cancelSwitch();
     } finally { if (controller === request) loading = false; }
   }
   function render(d) {
@@ -201,8 +266,9 @@ window.MarketChart = (() => {
   function paintPlanRange() {
     if (!series) return;
     const sources = [];
-    if (lockedPlan) sources.push({ plan: lockedPlan, prefix: '锁定', style: LightweightCharts.LineStyle.Dashed });
-    if (selectedPlan) sources.push({ plan: selectedPlan, prefix: lockedPlan ? '当前' : '预案', style: LightweightCharts.LineStyle.Dotted });
+    const theme = readTheme();
+    if (lockedPlan) sources.push({ plan: lockedPlan, prefix: '锁定', style: LightweightCharts.LineStyle.Dashed, color: alpha(theme.ink3, 0.8) });
+    if (selectedPlan) sources.push({ plan: selectedPlan, prefix: lockedPlan ? '当前' : '预案', style: LightweightCharts.LineStyle.Dotted, color: alpha(theme.accent, 0.95) });
     const spec = sources.flatMap(({ plan, prefix, style }) => [
       { price: plan.entryLow, title: `${prefix}区间下沿`, style },
       ...(plan.entryHigh !== plan.entryLow ? [{ price: plan.entryHigh, title: `${prefix}区间上沿`, style }] : []),
@@ -210,12 +276,12 @@ window.MarketChart = (() => {
     const signature = JSON.stringify(spec);
     if (signature === planSignature) return;
     planLines.forEach(line => series.removePriceLine(line));
-    const color = alpha(readTheme().ink3, 0.8);
     planLines = spec.map(item => series.createPriceLine({
-      price: item.price, color, lineWidth: 1, lineStyle: item.style,
-      axisLabelVisible: true, title: item.title,
+      price: item.price, color: item.color, lineWidth: 1, lineStyle: item.style,
+      axisLabelVisible: false, title: item.title,
     }));
     planSignature = signature;
+    paintLegend();
   }
   document.querySelectorAll('[data-market-tf]').forEach(button => button.addEventListener('click', () => {
     if (!snapshot || !ensure()) return;
@@ -223,10 +289,12 @@ window.MarketChart = (() => {
     const changed = next !== timeframe;
     timeframe = next;
     document.querySelectorAll('[data-market-tf]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    if (changed) beginSwitch();
     if (controller) controller.abort();
     if (next === '1H') {
       loading = false; setBars(snapshot.ohlc1h, changed);
       $('#marketChartStatus').textContent = `1H 视图 · ${time(snapshot.source.fetchedAt)} 检查`;
+      if (changed) endSwitch();
     } else load(next);
   }));
   $('#chartFit').addEventListener('click', resetView);

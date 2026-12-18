@@ -48,10 +48,11 @@ test('market-chart 读取 CSS 变量，涨跌反转与主题变化只更新选�
     trigger() { this.callback([], this); }
   }
 
-  const priceLine = { applyOptions() {} };
+  const priceLineOptions = [];
+  const priceLine = { applyOptions(options) { priceLineOptions.push(options); } };
   const series = {
     applyOptions(options) { seriesOptions.push(options); },
-    createPriceLine() { return priceLine; },
+    createPriceLine(options) { priceLineOptions.push({ ...options, created: true }); return priceLine; },
     setData() {},
     removePriceLine() {},
   };
@@ -73,6 +74,7 @@ test('market-chart 读取 CSS 变量，涨跌反转与主题变化只更新选�
     '#marketChart': { hidden: false },
     '#chartValues': { textContent: '' },
     '#marketChartStatus': { textContent: '' },
+    '#chartKey': { innerHTML: '' },
     '#chartFit': { addEventListener() {} },
   };
   const document = {
@@ -125,4 +127,24 @@ test('market-chart 读取 CSS 变量，涨跌反转与主题变化只更新选�
   const themed = chartOptions.at(-1);
   assert.equal(themed.layout.background.color, '#202024');
   assert.equal(createCount, 1, '主题变化不得重建图表');
+
+  api.quote({ price: { last: 1330.79 } });
+  api.planRange({ entryLow: 1347.32, entryHigh: 1355.95 }, null);
+  const legend = elements['#chartKey'].innerHTML;
+  assert.match(legend, /报价/);
+  assert.match(legend, /1,330\.79/);
+  assert.match(legend, /预案区间/);
+  assert.match(legend, /1,347\.32 – 1,355\.95/);
+  const quoteOptions = priceLineOptions.filter(o => o.price === 1330.79);
+  assert.ok(quoteOptions.length > 0);
+  assert.equal(quoteOptions.at(-1).axisLabelVisible, false, '报价不再使用会重叠的原生轴标签');
+  const createdPlanLines = priceLineOptions.filter(o => o.created);
+  assert.ok(createdPlanLines.length >= 2);
+  assert.ok(createdPlanLines.every(o => o.axisLabelVisible === false), '预案区间不渲染原生轴标签');
+
+  api.planRange({ entryLow: 1350, entryHigh: 1360.83 }, { entryLow: 1345, entryHigh: 1355 });
+  const lockedLegend = elements['#chartKey'].innerHTML;
+  assert.match(lockedLegend, /锁定区间/);
+  assert.match(lockedLegend, /当前预案区间/);
+  assert.match(lockedLegend, /1,350\.00 – 1,360\.83/);
 });

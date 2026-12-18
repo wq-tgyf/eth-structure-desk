@@ -13,3 +13,10 @@ data/local/
 work/
 .tmp/
 .dsh-acl-recovery/
+
+# 本地验收产物与浏览器调试记录（不入公开仓库）
+output/
+.playwright-cli/
+
+# 本机临时资料区（不入公开仓库）
+_local/

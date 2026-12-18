@@ -51,3 +51,21 @@ Windows / Node v22.21.1：14 文件语法检查、26 项离线测试通过（含
 Windows / Node v24.16.1（运行时实测 v24.16.0）：`npm run check` 通过，`npm test` 33 项通过（新增图表主题 2 项与主题解析 1 项）。使用真实快照与报价在 Edge / Chromium 完成桌面加载态、预案展开跨轮询保持、主题切换与持久化、红涨绿跌、复核打开 / 真实 Escape 关闭 / 焦点返回、Tab 焦点循环和手机底部导航检查；未捕获 JavaScript 运行时异常。320、390、768、820、1024、1280、1440px 视口均无页面级横向溢出。深色主要文字、三级文字与浅色对应令牌按 WCAG 2.1 对比度公式抽查通过；最弱提示色已提高到 4.5:1 以上。
 
 本轮没有修改策略参数、风险公式、行情服务或判断记录格式；没有重跑回测，没有接入订单。Safari / iOS 实机、VoiceOver、通知声音与真实触控手势仍未实测。
+
+## v0.7.0 跨设备融合验证（2026-12-16）
+
+- 环境：Windows，Node v24.16.0；源归档 eth-structure-desk-20261216.zip（433,060 字节，SHA-256 2e73c6a5…741a）与个人策略笔记只保存在本机资料区，不纳入公开仓库；工作树与源归档原始文件均未改动。
+- 内容核对：与 v0.4 基线 ded8f5f 相比，包内真正新增/变更仅为策略规则文档、public/styles.css、public/workspace.css、public/market-chart.js；其余经 LF/CRLF 归一后相同，未回退当前代码。
+- 自动检查：npm run check 通过；npm test 43/43 通过（原 40 + 新增 test/chart-switch.test.js 3 项：成功、失败/超时、减少动态）。git diff --check 通过。
+- Edge/CDP 实测：
+  - 1440×1000：market-stage 两栏约 790/507px（判断约 39%），标题单行，无横向溢出，图表 canvas 存在，桌面风险复核入口可见。
+  - 1366×768：两栏约 749/480px，标题单行，3 张预案卡、图表、深/浅主题正常。
+  - 390×844、320×700：scrollWidth 分别 390 / 320，无横向溢出；320px 原 sizing 输入框溢出 1px 已修复。
+  - 价格闪色：桌面蓝色顶栏下涨为 rgb(186,245,218)、跌为 rgb(255,211,210)，transition-property 包含 color/transform，进入时 duration 0s；减少动态下 transition ≈0、transform none。
+  - 按压反馈：chart-fit active 计算 transform matrix(0.97…)；卡片 hover matrix(…,-1)；dark hover 边框跟随 --line-strong。
+  - 周期切换：点击 15m 后 is-switching=true、状态“正在加载 15m K 线…”，异步返回后约 180ms 清除且 opacity 回到 1；1H 切换正常；失败/超时/减少动态由单元测试与 CSS 规则覆盖。
+  - 高对比度：深色 --line-strong rgba(255,255,255,.36)、浅色 rgba(0,0,0,.4)，卡片边框、次要说明文字升级、焦点环 3px 生效；深浅主题切换不回归。
+  - 箱体开关默认关闭、点击后 panel 高度约 603px、forecast canvas 有绘制，再次点击收起；无 JS 运行时异常。
+  - 图表价位图例回归：1366×768 下图例显示“报价 1,334.21 / 预案区间 1,347.32 – 1,360.83”，右侧价格轴只剩刻度，无原生 priceLine 标签重叠；390×844 下注入锁定+当前预案，图例三项自动换行，scrollWidth=390；深浅主题均无 JS 异常。chart-theme 测试新增断言：报价与预案图例文本正确、所有原生 priceLine 的 axisLabelVisible=false。
+- 未实测：Safari / iOS 实机、VoiceOver、真实通知声音与触控手势；未重跑历史回测，未改动策略或下单逻辑。
+- 版本状态：v0.7.0 融合改动于 2026-12-18 随公开仓库整理一并提交并推送。

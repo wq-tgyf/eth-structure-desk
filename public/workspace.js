@@ -138,7 +138,9 @@ if (typeof window !== 'undefined') window.Workspace = (() => {
     if (navFrame) return;
     navFrame = requestAnimationFrame(() => {
       navFrame = 0;
-      const edge = document.querySelector('.tape').getBoundingClientRect().bottom + 100;
+      const navHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--desk-nav-height')) || 0;
+      const tapeBottom = document.querySelector('.tape').getBoundingClientRect().bottom;
+      const edge = Math.max(navHeight, tapeBottom) + 100;
       const ordered = sections.map(section => ({ section, top: section.getBoundingClientRect().top })).sort((a,b) => a.top - b.top);
       const passed = ordered.filter(item => item.top <= edge);
       mark((passed[passed.length - 1] || ordered[0]).section);

@@ -1327,8 +1327,12 @@ main.is-stale { opacity: .55; saturate: .5; }
 }
 .chart-dock__action svg { width: 14px; height: 14px; transition: transform 160ms var(--ease); }
 .chart-dock[open] .chart-dock__action svg { transform: rotate(180deg); }
+.chart-dock[open] .chart-dock__expand,
+.chart-dock:not([open]) .chart-dock__collapse { display: none; }
 .chart-dock[open] .chart-dock__bar { border-bottom: 1px solid var(--line-2); }
 .chart-dock__body { margin: 0; padding: 14px 18px 12px; }
+.market-stage { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.desktop-review.btn { display: none; }
 
 .plans__head .section-heading { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; }
 .plans__head .section-sub { margin: 0; }
@@ -1799,4 +1803,337 @@ canvas#boxForecast { display: block; width: 100%; height: 176px; }
   .box-scenarios { gap: 8px; }
   .box-scenario { padding: 9px 11px; }
   .box-scenario p { font-size: 10.5px; }
+}
+
+@media (min-width: 1025px) {
+  :root {
+    --desk-nav-height: 62px;
+    --desk-gutter: clamp(28px, 4vw, 76px);
+    --desk-blue: #2445b9;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1625;
+    --surface: #161f31;
+    --surface-2: #202b40;
+    --surface-primary: #1d2840;
+    --elevated: #222e45;
+  }
+  :root[data-theme="light"] {
+    --bg: #f2f4fa;
+    --surface: #fff;
+    --surface-2: #eef1f8;
+    --surface-primary: #f2f5ff;
+  }
+
+  body { padding-top: var(--desk-nav-height); }
+  .workspace { margin-left: 0; }
+  :root[data-theme] .sidebar {
+    inset: 0 0 auto;
+    width: auto;
+    height: var(--desk-nav-height);
+    flex-direction: row;
+    align-items: center;
+    gap: clamp(16px, 3vw, 48px);
+    padding: 0 var(--desk-gutter);
+    background: #0b1327;
+    border: 0;
+  }
+  .brand { flex: none; padding: 0; color: #f6f8ff; }
+  .brand__mark { width: 30px; height: 30px; border-radius: 6px; }
+  :root[data-theme] .brand__mark { color: #eef3ff; background: #304fbe; border-color: #526ed0; }
+  .brand__text { font-size: 16px; }
+  .brand__text small, .nav-caption, .sidebar__foot { display: none; }
+  .workspace-nav { display: flex; align-items: stretch; align-self: stretch; flex-wrap: nowrap; gap: 4px; }
+  :root[data-theme] .workspace-nav a {
+    gap: 8px;
+    min-height: 0;
+    padding: 0 14px;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    color: #bdcae6;
+    white-space: nowrap;
+  }
+  :root[data-theme] .workspace-nav a svg { color: currentColor; }
+  :root[data-theme] .workspace-nav a:hover { color: #fff; background: #172345; }
+  :root[data-theme] .workspace-nav a[aria-current] {
+    color: #fff;
+    background: #162449;
+    border-bottom-color: #8ea8ff;
+    box-shadow: none;
+  }
+  :root[data-theme] .desktop-review.btn {
+    display: inline-flex;
+    flex: none;
+    margin-left: auto;
+    padding: 7px 14px;
+    min-height: 34px;
+    border-color: #5268a0;
+    border-radius: 6px;
+    background: #18274d;
+    color: #f6f8ff;
+  }
+  :root[data-theme] .desktop-review.btn:hover { background: #263f77; }
+  .sidebar :focus-visible, .tape > .tape__meta > .preferences > summary:focus-visible { outline-color: #e5edff; }
+
+  :root[data-theme] .tape {
+    position: relative;
+    z-index: 16;
+    gap: 30px;
+    padding: 17px var(--desk-gutter);
+    min-height: 104px;
+    background: var(--desk-blue);
+    border: 0;
+    backdrop-filter: none;
+  }
+  .tape__brand { color: #fff; font-size: 16px; font-weight: 700; }
+  .tape__brand > span, .tape__brand small { color: #e1e9ff; font-weight: 500; }
+  :root[data-theme] .tape__px { color: #fff; font-size: clamp(38px, 3.55vw, 61px); line-height: 1; letter-spacing: -.06em; }
+  :root[data-theme] .tape__chg { color: #fff; background: #142d8e; font-size: 13px; padding: 3px 9px; }
+  :root[data-theme] .tape__chg.up { color: #baf5da; }
+  :root[data-theme] .tape__chg.down { color: #ffd3d2; }
+  :root[data-theme] body[data-upcolor="red"] .tape__chg.up { color: #ffd3d2; }
+  :root[data-theme] body[data-upcolor="red"] .tape__chg.down { color: #baf5da; }
+  .tape .spark { display: none; }
+  .tape .feed-state > :not(.dot), .tape .latency { color: #edf2ff; }
+  .tape .dot.on { background: #8df0c2; }
+  .tape .dot.off { background: #ffb6b2; }
+  .tape .tape__divider { background: #7288d4; }
+  :root[data-theme] .tape .preferences > summary { color: white; background: #142d8e; }
+  :root[data-theme] .tape .preferences > summary:hover { background: #0b216d; }
+
+  main { padding: 20px var(--desk-gutter) 48px; max-width: 1680px; gap: 18px; }
+  main > :is(section, details), .market-stage .verdict { scroll-margin-top: calc(var(--desk-nav-height) + 14px); }
+  .desk-head { min-height: 0; }
+  .desk-head__title { font-size: clamp(23px, 2.1vw, 31px); }
+  .desk-head .page-heading__kicker, .desk-head__sub { display: none; }
+  .status-row { padding: 10px 16px; border-radius: 8px; }
+  .status-row .market-strip span, .status-row .key-levels span { font-size: 11px; }
+  .status-row .market-strip b, .status-row .key-levels b { font-size: 13px; }
+  .status-row .structure-status > small { display: none; }
+  .status-row .structure-status > b { white-space: normal; }
+  .market-stage { display: grid; grid-template-columns: minmax(0, 2.7fr) minmax(268px, 1fr); align-items: start; gap: 18px; }
+  .chart-dock { min-width: 0; border-radius: 8px; }
+  .chart-dock__bar { min-height: 43px; }
+  .chart-dock__title { font-size: 13px; color: var(--ink); }
+  .chart-dock[open] #mini { visibility: hidden; }
+  .chart-dock__action { margin-left: auto; }
+  .chart-dock__body { padding: 10px 12px; }
+  #marketChart { height: clamp(262px, 41vh, 460px); }
+  .chart-dock .chart-values { font-size: 12px; }
+  .market-stage .verdict {
+    align-self: stretch;
+    min-height: 0;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: 18px;
+    border: 1px solid var(--line-strong);
+    border-top: 4px solid #6b88f4;
+    border-radius: 8px;
+    background: var(--surface-primary);
+  }
+  .market-stage .verdict__body { align-self: stretch; }
+  .market-stage .verdict__headline { max-width: none; margin-top: 6px; font-size: clamp(21px, 1.8vw, 29px); line-height: 1.32; text-wrap: pretty; }
+  .market-stage .verdict__sub { display: block; margin-top: 8px; font-size: 12px; }
+  .market-stage .lights { display: grid; gap: 0; margin-top: 14px; }
+  .market-stage .light { justify-content: space-between; border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 12px; }
+  .market-stage .verdict__todo { align-self: stretch; margin: 0; padding: 10px 11px; border-radius: 6px; }
+  .market-stage .verdict__todo-label, .market-stage .todo { font-size: 12px; }
+  .notice-stack--combined, .stale { top: var(--desk-nav-height); }
+  .alertbar { top: calc(var(--desk-nav-height) + 4px); }
+  .plan-toast { top: calc(var(--desk-nav-height) + 12px); }
+  body.is-stale .plan-toast { top: calc(var(--desk-nav-height) + 74px); }
+}
+
+/* ============================================================
+   v0.7.0 跨设备融合层（2026-12-16）
+   来源：另一台电脑的 eth-structure-desk-20261216.zip（v0.4 基线）。
+   只迁入它新增的排版/手感/高对比度原则，并适配当前蓝色顶栏、
+   market-stage、浅色主题与已有 reduced-motion 规则；不覆盖当前业务与视觉。
+   ============================================================ */
+:root {
+  --dur-press: 80ms;
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+}
+
+/* ① 排版：判断是主语，不被图表挤成配角；同时保持当前 WIP 的图/判断双栏 */
+@media (min-width: 1025px) {
+  .market-stage { grid-template-columns: minmax(0, 1.56fr) minmax(300px, 1fr); }
+  .market-stage .verdict__headline { text-wrap: balance; }
+  main > .plans { margin-top: 8px; }
+}
+/* 不可点的结构更新时间不是按钮：去掉蓝底胶囊（桌面 WIP 仍按原规则隐藏） */
+.structure-status small {
+  position: static;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 10px;
+  letter-spacing: .01em;
+}
+
+/* ② 价格跳动：闪色瞬时进入，移除类后用 260ms 回落（色 + 1px 位移） */
+.tape__px {
+  display: inline-block;
+  transform-origin: 0 62%;
+  transition: color 260ms var(--ease), transform 260ms var(--ease);
+}
+.tape__px.flash-up { color: var(--bull); transform: translateY(-1px); }
+.tape__px.flash-down { color: var(--bear); transform: translateY(1px); }
+body[data-upcolor="red"] .tape__px.flash-up { color: var(--bear); }
+body[data-upcolor="red"] .tape__px.flash-down { color: var(--bull); }
+.tape__px.flash-up, .tape__px.flash-down { transition-duration: 0ms; }
+@media (min-width: 1025px) {
+  :root[data-theme] .tape__px.flash-up { color: #baf5da; }
+  :root[data-theme] .tape__px.flash-down { color: #ffd3d2; }
+  :root[data-theme] body[data-upcolor="red"] .tape__px.flash-up { color: #ffd3d2; }
+  :root[data-theme] body[data-upcolor="red"] .tape__px.flash-down { color: #baf5da; }
+}
+
+/* ③ 按下反馈：反馈活在 pointer-down；只动 transform/颜色/边框/背景 */
+.btn,
+.card__take,
+.chart-segments button,
+.chart-fit,
+.workspace-nav a,
+.pchip,
+.pchip__x,
+.tfbtn,
+.text-btn,
+.updown,
+.plan-hint {
+  transition:
+    transform var(--dur-press) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+.btn:active:not(:disabled) { transform: scale(.97); }
+.card__take:active:not(:disabled) { transform: scale(.985); }
+.chart-fit:active:not(:disabled) { transform: scale(.97); }
+.chart-segments button:active { transform: scale(.94); }
+.workspace-nav a:active { transform: scale(.985); }
+.pchip:active,
+.tfbtn:active,
+.text-btn:active,
+.updown:active,
+.plan-hint:active { transform: scale(.96); }
+.pchip:active { background: var(--surface-3); }
+.tfbtn:active { background: var(--surface-3); }
+.text-btn:active { color: var(--ink); }
+.pchip__x:active { transform: scale(.88); color: var(--bear); }
+/* select / summary 缩放会别扭，用底色回应 */
+select:active { background-color: var(--surface-3); }
+summary:active { background-color: var(--surface-3); }
+
+/* ④ 卡片 hover：仅可悬停设备抬 1px，边框跟随主题 token */
+@media (hover: hover) and (pointer: fine) {
+  .card {
+    transition:
+      transform var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      background-color var(--dur-fast) var(--ease);
+  }
+  .card:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+}
+
+/* ⑤ 判断状态切换：边框/阴影柔和过渡；保留 card--status-change 的状态动画 */
+.verdict {
+  transition:
+    border-color var(--dur-base) var(--ease),
+    box-shadow var(--dur-base) var(--ease);
+}
+
+/* ⑥ 图表周期切换：淡出等异步 bars 落地后淡入（类由 market-chart.js 管理） */
+#marketChart { transition: opacity 160ms var(--ease); }
+.chart-dock.is-switching #marketChart { opacity: .45; }
+
+/* ⑦ 高对比度：最终覆盖层，压过 WIP 蓝色顶栏的具体色并同时照顾浅色主题 */
+@media (prefers-contrast: more) {
+  :root, :root[data-theme="dark"] {
+    --ink-2: #ececf1;
+    --ink-3: #d2d2da;
+    --ink-4: #b7b7c1;
+    --line: rgba(255,255,255,.22);
+    --line-2: rgba(255,255,255,.14);
+    --line-strong: rgba(255,255,255,.36);
+  }
+  :root[data-theme="light"] {
+    --ink: #111113;
+    --ink-2: #333339;
+    --ink-3: #4a4a52;
+    --ink-4: #5c5c65;
+    --line: rgba(0,0,0,.24);
+    --line-2: rgba(0,0,0,.15);
+    --line-strong: rgba(0,0,0,.4);
+  }
+  .market-strip, .status-row, .verdict, .card, .position, .why, .detail, .research-meta,
+  .preferences__body, .valid, .chart-dock, .box-panel, .box-scenario, .review-result, .preflight {
+    border-color: var(--line-strong);
+  }
+  .btn, .card__take, .btn--quiet, .pchip, .chip, .card__side, .tfbtn, .chart-segments, input, select, textarea {
+    border-color: var(--line-strong);
+  }
+  .plans__note, .pos-empty, .eyebrow, .review-hint, .plan-points, .chart-foot, .chart-values,
+  .settings-note, .box-note, .box-lines p, .component-credits summary {
+    color: var(--ink-2);
+  }
+  :focus-visible { outline-width: 3px; outline-offset: 3px; }
+}
+
+/* ⑧ 减少动态：保留“变了”的信息，去掉位移/缩放/淡出装饰 */
+@media (prefers-reduced-motion: reduce) {
+  .tape__px { transition: color 200ms linear; transform: none; }
+  .tape__px.flash-up, .tape__px.flash-down { transform: none; }
+  .btn, .card__take, .chart-segments button, .chart-fit, .workspace-nav a,
+  .pchip, .pchip__x, .tfbtn, .text-btn, .updown, .plan-hint, .card, .verdict {
+    transition: none;
+  }
+  .btn:active:not(:disabled), .card__take:active:not(:disabled), .chart-fit:active:not(:disabled),
+  .chart-segments button:active, .workspace-nav a:active, .pchip:active, .pchip__x:active,
+  .tfbtn:active, .text-btn:active, .updown:active, .plan-hint:active,
+  .card:hover { transform: none; }
+  #marketChart { transition: none; }
+  .chart-dock.is-switching #marketChart { opacity: 1; }
+}
+
+/* ⑨ 窄屏回归：v0.6 的紧凑桌面规则给 sizing input 写死 108px，在 320px
+   手机两列里溢出 1px。手机单列下恢复“标签在上、输入占满列宽”。 */
+@media (max-width: 760px) {
+  .plans .sizing label { flex-direction: column; align-items: stretch; gap: 5px; font-size: 11px; min-width: 0; }
+  .plans .sizing .input-affix { width: 100%; min-width: 0; }
+  .plans .sizing input { width: 100%; min-width: 0; }
+}
+
+/* ══ 图表价位图例：替代原生 priceLine 轴标签，避免与价格刻度/彼此重叠 ══ */
+.chart-key {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+  min-height: 18px; margin: 6px 0 2px;
+  color: var(--ink-3); font-family: var(--mono);
+  font-size: 10.5px; line-height: 1.55; font-variant-numeric: tabular-nums;
+}
+.chart-key:empty { display: none; }
+.chart-key .ck-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.chart-key .ck-item i {
+  flex: none; width: 16px; height: 0;
+  border-top: 2px dotted var(--ink-3);
+}
+.chart-key .ck-quote { color: var(--ink-2); }
+.chart-key .ck-quote i { border-top-style: dashed; border-color: var(--ink-3); }
+.chart-key .ck-plan { color: var(--ink-2); }
+.chart-key .ck-plan i { border-top-style: dotted; border-color: var(--accent); }
+.chart-key .ck-locked { color: var(--ink-3); }
+.chart-key .ck-locked i { border-top-style: dashed; border-color: var(--ink-3); }
+.chart-key .ck-item b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.chart-key .ck-locked b { color: var(--ink-2); font-weight: 550; }
+@media (max-width: 760px) {
+  .chart-key { gap: 3px 12px; font-size: 10px; margin-top: 5px; }
+}
+@media (prefers-contrast: more) {
+  .chart-key, .chart-key .ck-item b { color: var(--ink-2); }
+  .chart-key .ck-item i { border-top-width: 3px; }
 }

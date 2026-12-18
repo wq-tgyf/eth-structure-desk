@@ -2,11 +2,15 @@
 
 面向手动 ETH 交易的本地结构分析面板。聚合行情与多周期指标，展示支撑阻力、条件方案、止损、目标、仓位和到价提醒。保持“辅助判断与纪律”的定位。
 
-当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04；v0.6 桌面工作台更新：2026-12-07。
+当前保存了最新前端改动与两个原始交付物；原项目 9 次提交和首轮整理提交通过 `docs/archive/source-history.bundle` 完整归档。远程 `main` 从导入基线开始维护。整理日期：2026-12-04；v0.6 桌面工作台更新：2026-12-07；v0.7.0 跨设备融合：2026-12-16；公开仓库文档整理：2026-12-18。
+
+## v0.7.0：跨设备融合版
+
+把另一台电脑 2026-12-16 包里的策略规则和“手感”层融入当前版：按当前数据校准回测口径；补齐按钮按下反馈、价格跳动回落过渡、卡片 hover 微抬、周期切换淡出与高对比度强化。保留 v0.6.1 的箱体理论、桌面预案工作台、主题与全部业务规则，也保留当前工作区已有的蓝色顶栏 / 图表与判断双栏布局。个人策略笔记与原始跨设备包只保存在本机，不纳入公开仓库。
 
 ## v0.6.0：桌面预案工作台
 
-首屏聚焦当前判断、市场关键位和三条预案；锁定关注项时保存旧点位并与新版并列。大图默认收起，确认状态后才开放复核；可选桌面通知，行情过期时冻结状态。125% 缩放附近增加紧凑桌面布局。测试和已知限制见 [CHANGELOG.md](CHANGELOG.md) 与 `output/acceptance/`。
+首屏聚焦当前判断、市场关键位和三条预案；锁定关注项时保存旧点位并与新版并列。大图默认收起，确认状态后才开放复核；可选桌面通知，行情过期时冻结状态。125% 缩放附近增加紧凑桌面布局。测试和已知限制见 [CHANGELOG.md](CHANGELOG.md) 与 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
 ## v0.5.0：Apple HIG 工作台视觉刷新
 
@@ -75,7 +79,10 @@ node --use-env-proxy server.js
 | `lib/market-review.js` | 已收盘、时效、日内方向、逐项确认与研究状态 |
 | `public/risk.js` | 服务端与浏览器共用的成本 / 数量 / 风险审查 |
 | `public/review-ui.js` | 交易前复核、冻结预案、浏览器判断记录与导出 |
-| `public/workspace.js` / `public/workspace.css` | v0.5 主题切换、工作台布局、导航、原生复核面板与临界阻尼弹簧 |
+| `public/workspace.js` / `public/workspace.css` | 主题切换、工作台布局、导航、动效与高对比度、原生复核面板与临界阻尼弹簧 |
+| `public/box-theory.js` | 箱体识别、位置与量度目标；技术细节可选叠加层 |
+| [docs/README.md](docs/README.md) | 文档导航：按用途快速找到公开文档 |
+| [docs/UI_APPLE_REFRESH.md](docs/UI_APPLE_REFRESH.md) | Apple HIG 主题、排版与箱体说明 |
 | `public/market-chart.js` / `public/quote-state.js` | 交互主图与报价时效 / 乱序保护 |
 | `lib/background-feed.js` / `public/vendor/` | 非阻塞背景缓存与固定版本的前端组件 / 许可证 |
 | `public/` | 页面、样式、渲染、持仓与提醒 |
@@ -85,7 +92,7 @@ node --use-env-proxy server.js
 | [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) | 对照代码和 JSON 的核验补充；与旧文档冲突时先看这里 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 后续优化项及验收条件 |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | 本次检查结果与未验证范围 |
-| [docs/archive/](docs/archive/) | 原始 ZIP、旧 README、文件 SHA-256 清单 |
+| [docs/archive/](docs/archive/) | 原始 ZIP、旧 README、文件 SHA-256 清单、跨设备来源包及融合清单 |
 
 `HANDOFF.md` 中的行情、交易记录和策略评价均为历史材料，不表示实时行情或本次重新验证的结论。
 
@@ -126,4 +133,4 @@ npm run backtest
 
 从本仓库建功能分支；改动前先阅读 `docs/CURRENT_STATE.md` 与 `docs/ROADMAP.md`，提交前运行检查，写清触发条件、行为变化和验证边界。原始资料归档与新增结果分开保存，避免把历史数字当作最新实测。
 
-GitHub 仓库：https://github.com/wq-tgyf/eth-structure-desk （按用户最终选择公开）。本地维护目录为 `E:\ETH`。上传与历史恢复说明见 [docs/GITHUB.md](docs/GITHUB.md)。
+GitHub 仓库：https://github.com/wq-tgyf/eth-structure-desk （按用户最终选择公开）。本地维护目录以当前仓库根目录为准。上传与历史恢复说明见 [docs/GITHUB.md](docs/GITHUB.md)。

@@ -38,12 +38,13 @@
       <a href="#position" aria-label="持仓与提醒"><svg aria-hidden="true"><use href="/vendor/lucide.svg#wallet"></use></svg><span>持仓与提醒</span></a>
       <a href="#detail" aria-label="技术细节"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg><span>技术细节</span></a>
     </nav>
+    <button type="button" class="desktop-review btn" data-open-review>风险复核</button>
     <div class="sidebar__foot">
       <div class="research-card">
         <span class="research-card__icon"><svg aria-hidden="true"><use href="/vendor/lucide.svg#notebook-pen"></use></svg></span>
         <div><span class="mode-badge">研究模式</span><p>手动判断，保持纪律</p></div>
       </div>
-      <small class="version">ETH Structure Desk · v0.6.1</small>
+      <small class="version">ETH Structure Desk · v0.7.0</small>
     </div>
   </aside>
 
@@ -99,35 +100,37 @@
         <div><span>下方支撑</span><b id="marketSupport">等待结构数据</b></div>
       </div>
     </section>
-    <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
-      <div class="verdict__body">
-        <p class="eyebrow" id="v-label">当前判断</p>
-        <h2 class="verdict__headline" id="v-headline">载入中…</h2>
-        <p class="verdict__sub" id="v-sub"></p>
-        <ul class="lights" id="v-lights"></ul>
-      </div>
-      <div class="verdict__todo">
-        <span class="verdict__todo-label"><svg aria-hidden="true"><use href="/vendor/lucide.svg#clock-3"></use></svg>接下来关注</span>
-        <p class="todo" id="v-todo"></p>
-      </div>
-    </section>
-
-    <details class="chart-dock" id="chartDetail">
-      <summary class="chart-dock__bar chart-preview">
-        <span class="chart-dock__title"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
-        <canvas id="mini" role="img" aria-label="ETH 结构走势小型预览"></canvas>
-        <span class="chart-dock__action">看图 <svg aria-hidden="true"><use href="/vendor/lucide.svg#chevron-down"></use></svg></span>
-      </summary>
-      <figure class="chart-dock__body chart-expanded">
-        <figcaption class="market-chart-toolbar">
-          <span class="chart-segments" role="group" aria-label="主图周期"><button type="button" data-market-tf="15m" aria-pressed="false">15m</button><button type="button" data-market-tf="1H" aria-pressed="true">1H</button><button type="button" data-market-tf="4H" aria-pressed="false">4H</button></span>
-          <button type="button" class="chart-fit" id="chartFit" aria-label="还原图表视野"><svg aria-hidden="true"><use href="/vendor/lucide.svg#maximize-2"></use></svg></button>
-        </figcaption>
-        <p class="chart-values" id="chartValues">等待结构数据</p>
-        <div id="marketChart" aria-label="ETH 交互 K 线图，支持缩放与十字线" aria-describedby="marketChartStatus"></div>
-        <div class="chart-foot"><span id="marketChartStatus">等待结构数据</span><span>含未收盘参考</span></div>
-      </figure>
-    </details>
+    <div class="market-stage">
+      <details class="chart-dock" id="chartDetail" open>
+        <summary class="chart-dock__bar chart-preview">
+          <span class="chart-dock__title"><svg aria-hidden="true"><use href="/vendor/lucide.svg#chart-candlestick"></use></svg>结构走势</span>
+          <canvas id="mini" role="img" aria-label="ETH 结构走势小型预览"></canvas>
+          <span class="chart-dock__action"><span class="chart-dock__expand">展开</span><span class="chart-dock__collapse">收起</span> <svg aria-hidden="true"><use href="/vendor/lucide.svg#chevron-down"></use></svg></span>
+        </summary>
+        <figure class="chart-dock__body chart-expanded">
+          <figcaption class="market-chart-toolbar">
+            <span class="chart-segments" role="group" aria-label="主图周期"><button type="button" data-market-tf="15m" aria-pressed="false">15m</button><button type="button" data-market-tf="1H" aria-pressed="true">1H</button><button type="button" data-market-tf="4H" aria-pressed="false">4H</button></span>
+            <button type="button" class="chart-fit" id="chartFit" aria-label="还原图表视野"><svg aria-hidden="true"><use href="/vendor/lucide.svg#maximize-2"></use></svg></button>
+          </figcaption>
+          <p class="chart-values" id="chartValues">等待结构数据</p>
+          <div id="marketChart" aria-label="ETH 交互 K 线图，支持缩放与十字线" aria-describedby="marketChartStatus"></div>
+          <div class="chart-key" id="chartKey" role="group" aria-label="图表价位图例"></div>
+          <div class="chart-foot"><span id="marketChartStatus">等待结构数据</span><span>含未收盘参考</span></div>
+        </figure>
+      </details>
+      <section class="verdict verdict--wait" id="verdict" aria-labelledby="v-headline">
+        <div class="verdict__body">
+          <p class="eyebrow" id="v-label">当前判断</p>
+          <h2 class="verdict__headline" id="v-headline">载入中…</h2>
+          <p class="verdict__sub" id="v-sub"></p>
+          <ul class="lights" id="v-lights"></ul>
+        </div>
+        <div class="verdict__todo">
+          <span class="verdict__todo-label"><svg aria-hidden="true"><use href="/vendor/lucide.svg#clock-3"></use></svg>接下来关注</span>
+          <p class="todo" id="v-todo"></p>
+        </div>
+      </section>
+    </div>
 
     <section class="plans" id="plans" aria-labelledby="plans-h" data-review-gate="closed">
       <header class="plans__head">
@@ -257,7 +260,7 @@
         <div class="statesbox"><h3>状态矩阵</h3><div id="states" class="states"></div></div>
       </div>
     </details>
-    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.6.1</span></footer>
+    <footer class="workspace-footer"><span>ETH 结构台</span><details class="component-credits"><summary>组件与许可</summary><p>TradingView Lightweight Charts™<br>Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> · <a href="/vendor/lightweight-charts-LICENSE.txt">Apache 2.0</a><br>Lucide Icons · <a href="/vendor/lucide-LICENSE.txt">ISC</a></p></details><span>判断记录保存在此浏览器 · v0.7.0</span></footer>
   </main>
   </div>
 
